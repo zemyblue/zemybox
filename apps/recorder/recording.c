@@ -169,6 +169,15 @@ static int file_number = -1;
 
 /* path for current file */
 static char path_buffer[MAX_PATH];
+#ifdef YP3_SL6801
+/* Every file one visit of the recording screen makes (a split, a new-file
+ * trigger, stop and rearm), so that No on the save question removes them
+ * all and not only the last one. Names are R_xxx_YYMMDD-HHMMSS.ext. */
+#define YREC_MAX_FILES 32
+static char yrec_files[YREC_MAX_FILES][32];
+static int yrec_nfiles = -1;            /* -1: not on the recording screen */
+static bool yrec_files_lost;            /* more files than the list holds */
+#endif
 
 /** Automatic Gain Control (AGC) **/
 #ifdef HAVE_AGC
@@ -556,7 +565,23 @@ char *rec_create_filename(char *buffer)
 #else
     /* We'll wait at least up to the start of the next second so no duplicate
        names are created */
+#ifdef YP3_SL6801
+    /* A clock set back would give an older recording's name, and the
+     * recorder opens with O_TRUNC: add _1, _2... instead of overwriting */
+    {
+        char dir[MAX_PATH];
+        strmemccpy(dir, buffer, sizeof(dir));
+        create_datetime_filename(buffer, dir, pref, ext, true);
+        for (int n = 1; n < 100 && file_exists(buffer); n++) {
+            snprintf(ext, sizeof(ext), "_%d.%s", n,
+                     REC_FILE_ENDING(global_settings.rec_format));
+            create_datetime_filename(buffer, dir, pref, ext, false);
+        }
+        return buffer;
+    }
+#else
     return create_datetime_filename(buffer, buffer, pref, ext, true);
+#endif
 #endif
 }
 
@@ -647,6 +672,17 @@ void rec_command(enum recording_command cmd)
             pm_reset_clipcount();
             pm_activate_clipcount(true);
             audio_record(rec_create_filename(path_buffer));
+#ifdef YP3_SL6801
+            if (yrec_nfiles >= 0) {
+                const char *n = strrchr(path_buffer, '/');
+                n = n ? n + 1 : path_buffer;
+                if (yrec_nfiles < YREC_MAX_FILES &&
+                    strlen(n) < sizeof(yrec_files[0]))
+                    strcpy(yrec_files[yrec_nfiles++], n);
+                else
+                    yrec_files_lost = true;
+            }
+#endif
             break;
         case RECORDING_CMD_PAUSE:
             pm_activate_clipcount(false);
@@ -1180,6 +1216,8 @@ static bool yp3_recording_screen(void)
     recording_start_automatic = false;  /* an alarm's start is this one */
     rec_status = RCSTAT_IN_RECSCREEN;
     path_buffer[0] = '\0';
+    yrec_nfiles = 0;
+    yrec_files_lost = false;
     push_current_activity(ACTIVITY_RECORDING);
 #ifdef PCMREC_LOWMEM
     skin_set_recording_mode(true);
@@ -1293,8 +1331,19 @@ static bool yp3_recording_screen(void)
 out:
     rec_command(RECORDING_CMD_STOP);
     audio_close_recording();
-    if (!keep)
-        remove(path_buffer);
+    if (!keep) {
+        /* the files are all in the recording folder (rec_create_filename) */
+        const char *dir = strcmp(global_settings.rec_directory, "/") ?
+                          global_settings.rec_directory : "";
+        char p[MAX_PATH];
+        for (int f = 0; f < yrec_nfiles; f++) {
+            snprintf(p, sizeof(p), "%s/%s", dir, yrec_files[f]);
+            remove(p);
+        }
+        if (yrec_nfiles == 0 || yrec_files_lost)
+            remove(path_buffer);        /* at least the last one */
+    }
+    yrec_nfiles = -1;
     rec_set_source(AUDIO_SRC_PLAYBACK, SRCF_PLAYBACK);
     talk_disable(false);
     global_settings.keyclick = keyclick;

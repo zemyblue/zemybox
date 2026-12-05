@@ -681,7 +681,7 @@ bool gui_synclist_do_button(struct gui_synclist * lists, int *actionptr)
             step = -cols;
         else if (action == ACTION_STD_NEXT || action == ACTION_STD_NEXTREPEAT)
             step = cols;
-        if (step)
+        if (step && lists->nb_items > 0)
         {
             int item = lists->selected_item + step;
             if (step == 1 || step == -1)    /* left/right wrap around */

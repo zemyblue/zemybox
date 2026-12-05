@@ -569,6 +569,28 @@ int read_bmp_fd(int fd,
         return -3;
     }
 
+    /* A BMP can come from an untrusted file (an mp3's cover): check the
+     * header before it sizes anything. The sizes go into shorts, and an
+     * unknown bit count would make the line longer than the line buffer. */
+    {
+        int32_t w = (int32_t)letoh32(bmph.width);
+        int32_t h = (int32_t)letoh32(bmph.height);
+        int bc = letoh16(bmph.bit_count);
+        if (w <= 0 || w > 0x7fff || h == 0 || h > 0x7fff || h < -0x7fff) {
+            DEBUGF("read_bmp_fd: bad size %ld x %ld\n", (long)w, (long)h);
+            return -6;
+        }
+        /* the size sums below are ints: no more than 4M pixels */
+        if ((int64_t)w * (h < 0 ? -h : h) > (1 << 22)) {
+            DEBUGF("read_bmp_fd: too big %ld x %ld\n", (long)w, (long)h);
+            return -6;
+        }
+        if (bc != 1 && bc != 4 && bc != 8 && bc != 16 && bc != 24 && bc != 32) {
+            DEBUGF("read_bmp_fd: unsupported bit count %d\n", bc);
+            return -8;
+        }
+    }
+
     src_dim.width = letoh32(bmph.width);
     src_dim.height = letoh32(bmph.height);
     if (src_dim.height < 0) {     /* Top-down BMP file */

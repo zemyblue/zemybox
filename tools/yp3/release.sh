@@ -2,7 +2,7 @@
 # Build the YP3 release from this source tree and package it for the
 # rockslop flasher (https://github.com/jaydens-tasty-slop/rockslop).
 #   tools/yp3/release.sh VERSION OUTDIR
-# Writes OUTDIR/rockbox-yp3-VERSION.tar.xz and its .sha256: the firmware and
+# Writes OUTDIR/zemybox-yp3-VERSION.tar.xz and its .sha256: the firmware and
 # its XIP codecs for flash, and the SD card tree. OUTDIR/build is the build
 # (every plugin; a few big ones do not fit and are left out), OUTDIR/card
 # the card tree: Rockbox's own (make fulltar: codecs, fonts, icons, langs,
@@ -132,11 +132,23 @@ tar -xf rockbox-full.tar -C "$C" --skip-old-files --exclude='*.rock' --exclude='
 cp -r "$A/themes/.rockbox/." "$C/.rockbox/"
 # this build's own themes (CoverFull128, the default)
 cp -r "$SRC/tools/yp3/themes/.rockbox/." "$C/.rockbox/"
+# no local tool state (an editor's or agent's dot folders) on the card
+find "$C" -name .omc -prune -exec rm -rf {} +
+# A drop list line may only name something inside the card's .rockbox:
+# no absolute paths, no "..", plain characters (and * for a glob)
+drop_entry_ok() {
+    case $1 in
+    /*|*..*|*[!A-Za-z0-9._*/+-]*) die "bad drop list entry: $1" ;;
+    esac
+}
 # themes this build leaves out (tools/yp3/themes-drop.txt)
+set -f      # a list line is a name, not a glob here
 for t in $(grep -v '^#' "$SRC/tools/yp3/themes-drop.txt" 2>/dev/null); do
+    drop_entry_ok "$t"
     rm -rf "$C/.rockbox/themes/$t.cfg" "$C/.rockbox/wps/$t" \
            "$C/.rockbox/wps/$t.wps" "$C/.rockbox/wps/$t.sbs" "$C/.rockbox/wps/$t.fms"
 done
+set +f
 # each theme's picture for the theme browser (apps/filetree.c theme_preview),
 # shot in the simulator by the tools repo's scripts/theme_previews.sh
 if [ -d "$SRC/wps/previews" ]; then
@@ -148,6 +160,9 @@ fi
 # a built-in language with its own font (Korean): every theme keeps that UI
 # font, so menus stay readable whichever theme is chosen
 if [ -n "$BUILTIN_LANG_FONT" ]; then
+    case $BUILTIN_LANG_FONT in
+    *[!A-Za-z0-9._-]*) die "bad BUILTIN_LANG_FONT: $BUILTIN_LANG_FONT" ;;
+    esac
     sed -i "s#^font: .*#font: /.rockbox/fonts/$BUILTIN_LANG_FONT.fnt#" "$C"/.rockbox/themes/*.cfg
 fi
 # every theme keeps the icon main menu: its menu skin becomes CoverFull128.sbs
@@ -165,14 +180,17 @@ done
 cp "$A/rockgpt-C2-3k.llm" "$C/.rockbox/rocks/apps/rockgpt.llm"
 cp "$A/draft-D0kd.llm" "$C/.rockbox/rocks/apps/rockgpt-draft.llm"
 # card files this build leaves out (tools/yp3/card-drop.txt)
+set -f      # the list's globs are matched in the card below, not here
 for p in $(grep -v '^#' "$SRC/tools/yp3/card-drop.txt" 2>/dev/null); do
+    drop_entry_ok "$p"
     case $p in
-    *\*) rm -rf "$C/.rockbox/"$p ;;
+    *\*) ( cd "$C/.rockbox" && set +f && rm -rf -- $p ) ;;
     fonts/*) rm -f "$C/.rockbox/$p" ;;
     *)  d="$C/.rockbox/$(dirname "$p")"; n=$(basename "$p")
-        rm -rf "$d/$n.rock" "$d/$n.ovl" "$d/$n" "$d/$n".* "$d/$n"-*.llm ;;
+        ( set +f; rm -rf "$d/$n.rock" "$d/$n.ovl" "$d/$n" "$d/$n".* "$d/$n"-*.llm ) ;;
     esac
 done
+set +f
 # No folder for what is not there (user, 2026-12-06): a game's or app's data
 # folder (.picross for picross) goes with its plugin, then every folder left
 # empty under rocks (demos, games) so the Tools menu lists only what runs.
@@ -186,10 +204,10 @@ echo "module ID $(sed 's/.*= //; s/;//' module_build_id.lds); card tree $(du -sh
      "$(find "$C/.rockbox/rocks" -name '*.rock' | wc -l) plugins," \
      "$(ls "$C/.rockbox/themes" | wc -l) themes"
 
-PKG=rockbox-yp3-$VERSION.tar.xz
+PKG=zemybox-yp3-$VERSION.tar.xz
 python3 "$MKPKG" yp3 --placer "$SRC/tools/yp3/package.py" --elf "$B/rockbox.elf" \
     --codecs "$B/lib/rbcodec/codecs/xip/codecs.flash" --card "$C" \
-    --version "$VERSION" --title "Rockbox for the YP3" -o "$OUT/$PKG"
+    --version "$VERSION" --title "zemybox for the YP3" -o "$OUT/$PKG"
 cd "$OUT"
 sha256sum "$PKG" > "$PKG.sha256"
 cat "$PKG.sha256"

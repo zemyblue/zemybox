@@ -36,9 +36,12 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
           repository: jaydens-tasty-slop/rockslop
           ref: ${{ env.ROCKSLOP_REF }}
           path: rockslop
@@ -47,11 +50,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential perl python3 \
               git curl ca-certificates bzip2 xz-utils zip
       # the Arm toolchain tarball (release.sh checks its sha256)
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/yp3/toolchain/*.tar.bz2
           key: yp3-toolchain-gcc-arm-none-eabi-10.3-2021.10
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/yp3/pokitto
           key: yp3-pokitto-${{ hashFiles('apps/plugins/pokitto/tools/fetch_upstream.sh') }}
@@ -66,16 +69,17 @@ jobs:
           MKPKG: rockslop/packaging/mkpkg.py
           VERSION: ${{ steps.version.outputs.version }}
         run: YP3_CACHE=$HOME/.cache/yp3 tools/yp3/release.sh "$VERSION" "$RUNNER_TEMP/yp3"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rockbox-yp3-${{ steps.version.outputs.version }}
+          # a pull request's build is not a release: its own name
+          name: ${{ github.event_name == 'pull_request' && 'pr-' || '' }}zemybox-yp3-${{ steps.version.outputs.version }}
           path: |
-            ${{ runner.temp }}/yp3/rockbox-yp3-*.tar.xz
-            ${{ runner.temp }}/yp3/rockbox-yp3-*.tar.xz.sha256
+            ${{ runner.temp }}/yp3/zemybox-yp3-*.tar.xz
+            ${{ runner.temp }}/yp3/zemybox-yp3-*.tar.xz.sha256
           if-no-files-found: error
           compression-level: 0
       - if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: build-log
           path: ${{ runner.temp }}/yp3/build.log
@@ -88,9 +92,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: rockbox-yp3-${{ needs.build.outputs.version }}
+          name: zemybox-yp3-${{ needs.build.outputs.version }}
           path: dist
       - name: Publish
         env:
@@ -100,7 +104,7 @@ jobs:
           {
             echo "Rockbox for the YP3, $VERSION, built from $GITHUB_SHA."
             echo
-            echo "Flash \`rockbox-yp3-$VERSION.tar.xz\` with rockslop:"
+            echo "Flash \`zemybox-yp3-$VERSION.tar.xz\` with rockslop:"
             echo "https://github.com/jaydens-tasty-slop/rockslop/releases"
           } > notes.md
           ls -l dist

@@ -134,6 +134,10 @@ int skinlist_get_line_count(enum screen_type screen, struct gui_synclist *list)
     struct viewport *parent = (list->parent[screen]);
     if (!skinlist_is_configured(screen, list))
         return -1;
+    /* a theme's %Lb with a zero size would divide by zero below */
+    if (listcfg[screen]->height <= 0 ||
+        (listcfg[screen]->tile && listcfg[screen]->width <= 0))
+        return -1;
     if (listcfg[screen]->tile == true)
     {
         int rows = (parent->height / listcfg[screen]->height);
@@ -147,7 +151,8 @@ int skinlist_get_line_count(enum screen_type screen, struct gui_synclist *list)
 /* Columns of the grid this list is drawn as, or 0 when it is not a grid */
 int skinlist_get_columns(enum screen_type screen, struct gui_synclist *list)
 {
-    if (!skinlist_is_configured(screen, list) || !listcfg[screen]->tile)
+    if (!skinlist_is_configured(screen, list) || !listcfg[screen]->tile ||
+        listcfg[screen]->width <= 0)
         return 0;
     return list->parent[screen]->width / listcfg[screen]->width;
 }
@@ -204,6 +209,8 @@ bool skinlist_draw(struct screen *display, struct gui_synclist *list)
     wps.display = display;
     wps.data = listcfg[screen]->data;
     display_lines = skinlist_get_line_count(screen, list);
+    if (display_lines <= 0)
+        return false;
     label = (char *)SKINOFFSETTOPTR(get_skin_buffer(wps.data), listcfg[screen]->label);
     if (!label)
         return false;
