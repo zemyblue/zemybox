@@ -91,6 +91,9 @@
 #include "debug.h"
 #include "dircache.h"
 #include "errno.h"
+#if !defined(__PCTOOL__) && defined(TAGCACHE_LOWMEM)
+#include "backlight.h"
+#endif
 
 #ifndef __PCTOOL__
 #include "lang.h"
@@ -3439,6 +3442,19 @@ static bool commit(void)
 
     if (tch.entry_count == 0)
         logf("nothing to commit");
+#ifdef TAGCACHE_LOWMEM
+    /* An update that found nothing new: keep the database as it is. The
+     * commit rewrote every file (the "Committing" progress at each update
+     * and after USB) for no change. A rebuild has removed the old files, so
+     * one is still committed then. */
+    if (tch.entry_count == 0 && check_all_headers())
+    {
+        close(tmpfd);
+        remove_db_file(TAGCACHE_FILE_TEMP);
+        tc_stat.ready = true;
+        return true;
+    }
+#endif
 
     /* Fully initialize existing headers (if any) before going further. */
     tc_stat.ready = check_all_headers();
@@ -5085,6 +5101,13 @@ static bool check_dir(const char *dirname, int add_files)
 
         if (is_dotdir_name(entry->d_name))
             continue;
+#ifdef TAGCACHE_LOWMEM
+        /* Hidden entries hold no music: /.rockbox (~900 files), the Mac's
+         * .Spotlight-V100, .fseventsd, .Trashes and ._ files. At ~20 ms an
+         * entry they made each update walk over a thousand entries. */
+        if (entry->d_name[0] == '.')
+            continue;
+#endif
 
         struct dirinfo info = dir_get_info(dir, entry);
         size_t len = strlen(curpath);
@@ -5634,6 +5657,13 @@ void tagcache_build_now(bool rebuild)
 
     build_now_busy = true;
     scan_cancelled = false;
+    /* The screen stays on for the whole build, then the user's setting
+     * again: it went dark during the commit (user, 2026-12-06). */
+    backlight_set_timeout(0);
+#if CONFIG_CHARGING
+    backlight_set_timeout_plugged(0);
+#endif
+    backlight_on();
     audio_stop();
     unsigned int done = builds_done;
     if (rebuild)
@@ -5660,6 +5690,10 @@ void tagcache_build_now(bool rebuild)
         else
             default_event_handler(action);
     }
+    backlight_set_timeout(global_settings.backlight_timeout);
+#if CONFIG_CHARGING
+    backlight_set_timeout_plugged(global_settings.backlight_timeout_plugged);
+#endif
     build_now_busy = false;
 }
 #endif /* TAGCACHE_LOWMEM */

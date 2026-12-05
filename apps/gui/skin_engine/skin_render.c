@@ -179,9 +179,18 @@ static bool do_non_text_tags(struct gui_wps *gwps, struct skin_draw_info *info,
         }
         break;
         case SKIN_TOKEN_LIST_ITEM_CFG:
-            skinlist_set_cfg(gwps->display->screen_type,
-                                SKINOFFSETTOPTR(skin_buffer, token->value.data));
+        {
+            struct listitem_viewport_cfg *cfg =
+                            SKINOFFSETTOPTR(skin_buffer, token->value.data);
+            /* %Lb(none,...): draw lists the built-in way again, so a skin can
+             * draw only some screens' lists itself, e.g. the main menu as a
+             * grid of icons under %?if(%cs,=,1)<...> */
+            const char *label = cfg ? SKINOFFSETTOPTR(skin_buffer, cfg->label) : NULL;
+            if (label && !strcmp(label, "none"))
+                cfg = NULL;
+            skinlist_set_cfg(gwps->display->screen_type, cfg);
             break;
+        }
         case SKIN_TOKEN_UIVIEWPORT_ENABLE:
             sb_set_info_vp(gwps->display->screen_type, token->value.data);
             break;

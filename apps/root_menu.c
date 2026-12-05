@@ -350,12 +350,162 @@ static int browser(void* param)
 }
 
 #ifdef HAVE_RECORDING
+#ifdef YP3_SL6801
+/* The Recording tile opens this menu first (user, 2026-12-06, after a stock
+ * player's): start, the recordings, two qualities, voice-activated
+ * recording, and all the recording settings. */
+static int yrec_next;   /* the screen a choice leads to, else GO_TO_ROOT */
+
+static int yrec_start(void)
+{
+    global_settings.rec_source = AUDIO_SRC_MIC;
+    recording_screen(false);
+    return 0;
+}
+
+static int yrec_library(void)
+{
+    const char *dir = global_settings.rec_directory;
+    static char root[MAX_PATH];
+    if (!dir_exists(dir)) {
+        splash(HZ*2, ID2P(LANG_REC_NO_FILES));
+        return 0;
+    }
+    /* with the ending slash the browser opens in the folder, not on it in
+     * its parent (set_current_file()) */
+    snprintf(root, sizeof root, "%s%s", dir,
+             dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/");
+    struct browse_context browse = {
+        .dirfilter = SHOW_SUPPORTED,
+        .flags = BROWSE_DIRFILTER,
+        .title = str(LANG_REC_LIBRARY),
+        .icon = Icon_Recording,
+        .root = root,
+    };
+    if (rockbox_browse(&browse) == GO_TO_WPS) {
+        yrec_next = GO_TO_WPS;  /* a file was played */
+        return 1;
+    }
+    return 0;
+}
+
+/* High: WAV, stereo, ~10 MB a minute. Normal: MP3, mono, 96 kbps
+ * (~0.7 MB a minute). The YP3 records at 44.1 kHz only. */
+#define YREC_MP3_96K 9          /* MP3_ENC_BITRATE_CFG_VALUE_LIST index */
+static bool yrec_is_high(void)
+{
+    return global_settings.rec_format == REC_FORMAT_PCM_WAV;
+}
+
+static bool yrec_is_normal(void)
+{
+    return global_settings.rec_format == REC_FORMAT_MPA_L3;
+}
+
+static int yrec_set_high(void)
+{
+    global_settings.rec_format = REC_FORMAT_PCM_WAV;
+    global_settings.rec_channels = 0;           /* stereo */
+    settings_save();
+    return 0;
+}
+
+static int yrec_set_normal(void)
+{
+    global_settings.rec_format = REC_FORMAT_MPA_L3;
+    global_settings.rec_channels = 1;           /* mono */
+    global_settings.mp3_enc_config.bitrate = YREC_MP3_96K;
+    settings_save();
+    return 0;
+}
+
+static char *yrec_mark(char *buf, size_t len, int id, bool chosen)
+{
+    snprintf(buf, len, "%s%s", str(id), chosen ? "  \xe2\x88\x9a" : ""); /* √ */
+    return buf;
+}
+
+static char *yrec_high_text(int sel, void *data, char *buf, size_t len)
+{
+    (void)sel; (void)data;
+    return yrec_mark(buf, len, LANG_REC_HIGH_QUALITY, yrec_is_high());
+}
+
+static char *yrec_normal_text(int sel, void *data, char *buf, size_t len)
+{
+    (void)sel; (void)data;
+    return yrec_mark(buf, len, LANG_REC_NORMAL_QUALITY, yrec_is_normal());
+}
+
+/* On: record while there is sound, pause in the same file while it is
+ * quiet, and go on when it comes back */
+static int yrec_voice_toggle(void)
+{
+    if (global_settings.rec_trigger_mode == TRIG_MODE_OFF) {
+        global_settings.rec_trigger_mode = TRIG_MODE_REARM;
+        global_settings.rec_trigger_type = TRIG_TYPE_PAUSE;
+    } else {
+        global_settings.rec_trigger_mode = TRIG_MODE_OFF;
+    }
+    settings_save();
+    return 0;
+}
+
+static char *yrec_voice_text(int sel, void *data, char *buf, size_t len)
+{
+    (void)sel; (void)data;
+    snprintf(buf, len, "%s: %s", str(LANG_REC_VOICE_ACTIVATED),
+             str(global_settings.rec_trigger_mode == TRIG_MODE_OFF ?
+                 LANG_OFF : LANG_ON));
+    return buf;
+}
+
+static int yrec_settings(void)
+{
+    recording_menu(false);
+    return 0;
+}
+
+MENUITEM_FUNCTION(yrec_start_item, 0, ID2P(LANG_REC_START_NOW),
+                  yrec_start, NULL, Icon_Recording);
+MENUITEM_FUNCTION(yrec_library_item, MENU_FUNC_CHECK_RETVAL,
+                  ID2P(LANG_REC_LIBRARY), yrec_library, NULL, Icon_Folder);
+MENUITEM_FUNCTION_DYNTEXT(yrec_high_item, 0, yrec_set_high, yrec_high_text,
+                          NULL, NULL, NULL, Icon_NOICON);
+MENUITEM_FUNCTION_DYNTEXT(yrec_normal_item, 0, yrec_set_normal,
+                          yrec_normal_text, NULL, NULL, NULL, Icon_NOICON);
+MENUITEM_FUNCTION_DYNTEXT(yrec_voice_item, 0, yrec_voice_toggle,
+                          yrec_voice_text, NULL, NULL, NULL, Icon_NOICON);
+MENUITEM_FUNCTION(yrec_settings_item, 0, ID2P(LANG_REC_DETAILS),
+                  yrec_settings, NULL, Icon_Submenu);
+MAKE_MENU(yrec_menu, ID2P(LANG_RECORDING), NULL, Icon_Recording,
+          &yrec_start_item, &yrec_library_item, &yrec_high_item,
+          &yrec_normal_item, &yrec_voice_item, &yrec_settings_item);
+
+static int recscrn(void* param)
+{
+    (void)param;
+    /* an alarm that starts recording goes straight to it */
+    if (recording_start_automatic) {
+        recording_screen(false);
+        return GO_TO_ROOT;
+    }
+    yrec_next = GO_TO_ROOT;
+    /* a list with a title: the theme draws the main menu's grid only for
+     * ACTIVITY_MAINMENU (%cs) */
+    push_current_activity(ACTIVITY_SETTINGS);
+    do_menu(&yrec_menu, NULL, NULL, false);
+    pop_current_activity();
+    return yrec_next;
+}
+#else
 static int recscrn(void* param)
 {
     (void)param;
     recording_screen(false);
     return GO_TO_ROOT;
 }
+#endif /* YP3_SL6801 */
 #endif
 static int wpsscrn(void* param)
 {
@@ -581,6 +731,20 @@ MENUITEM_RETURNVALUE(playlists, ID2P(LANG_PLAYLISTS), GO_TO_PLAYLISTS_SCREEN,
 MENUITEM_RETURNVALUE(system_menu_, ID2P(LANG_SYSTEM), GO_TO_SYSTEM_SCREEN,
                      NULL, Icon_System_menu);
 
+#ifdef HAVE_BLUETOOTH
+/* Bluetooth on the main menu: its menu as a screen of its own, so a theme's
+ * main menu layout (%cs = main menu) does not apply inside it */
+static int bt_screen(void)
+{
+    push_current_activity(ACTIVITY_SETTINGS);
+    do_menu(&bluetooth_menu, NULL, NULL, false);
+    pop_current_activity();
+    return 0;
+}
+MENUITEM_FUNCTION(bt_item, 0, ID2P(LANG_BLUETOOTH), bt_screen,
+                  NULL, Icon_Menu_functioncall);
+#endif
+
 #ifdef HAVE_SELECT_POWER_KEY
 /* The centre key's long press is the power key, which games need: power off
  * from the main menu instead (button-yp3.c). */
@@ -615,6 +779,9 @@ static struct menu_table menu_table[] = {
     { "playlists", &playlists },
     { "plugins", &rocks_browser },
     { "system_menu", &system_menu_ },
+#ifdef HAVE_BLUETOOTH
+    { "bluetooth", &bt_item },
+#endif
     { "shortcuts", &shortcut_menu },
 #ifdef HAVE_SELECT_POWER_KEY
     { "shutdown", &shutdown_item },
@@ -703,11 +870,26 @@ void root_menu_set_default(void* setting, void* defaultval)
     root_menu_.submenus = (const struct menu_item_ex **)&root_menu__;
     root_menu_.callback_and_desc = &root_menu_desc;
 
+#ifdef YP3_SL6801
+    /* The music build's main menu, a 3x3 grid in its theme: no file browser
+     * (the database finds the music; "files" can be put back in the main menu
+     * settings), System is under Settings, Bluetooth on the main menu. No
+     * bookmarks or shortcuts either: they show only once some exist, and
+     * then as a 9th tile with no icon past Settings */
+    static const struct menu_item_ex * const yp3_default[] = {
+        &db_browser, &wps_item, &playlists, &fm, &rec,
+        &rocks_browser, &bt_item, &menu_,
+    };
+    for (i=0; i<ARRAYLEN(yp3_default); i++)
+        root_menu__[i] = (struct menu_item_ex *)yp3_default[i];
+    root_menu_.flags |= MENU_ITEM_COUNT(ARRAYLEN(yp3_default));
+#else
     for (i=0; i<MAX_MENU_ITEMS; i++)
     {
         root_menu__[i] = (struct menu_item_ex *)menu_table[i].item;
     }
     root_menu_.flags |= MENU_ITEM_COUNT(MAX_MENU_ITEMS);
+#endif
     *(bool*)setting = false;
 }
 
@@ -999,11 +1181,13 @@ void root_menu(void)
 
     push_current_activity(ACTIVITY_MAINMENU);
     next_screen = root_menu_setup_screens();
-#ifdef TAGCACHE_LOWMEM
+#if defined(TAGCACHE_LOWMEM) && !defined(YP3_SL6801)
     /* auto update in the foreground, before any resumed playback */
     if (global_settings.tagcache_autoupdate)
         tagcache_build_now(false);
 #endif
+/* YP3: no auto update at boot or after USB (tree_restore()): the walk stopped
+ * the music. The database is updated only from Settings > Database. */
 
     while (true)
     {
@@ -1055,6 +1239,13 @@ void root_menu(void)
 
             case GO_TO_PREVIOUS_BROWSER:
                 next_screen = previous_browser;
+#if defined(YP3_SL6801) && defined(HAVE_TAGCACHE)
+                /* Leaving the playback screen: the playlist catalogue is not
+                 * where music is picked and says "no playlists" when there
+                 * are none, so go to the database instead */
+                if (next_screen == GO_TO_PLAYLISTS_SCREEN)
+                    next_screen = GO_TO_DBBROWSER;
+#endif
                 break;
 
             case GO_TO_PREVIOUS_MUSIC:

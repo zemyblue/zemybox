@@ -283,12 +283,12 @@ int show_logo_boot( void )
 #else
     lcd_bmp(&bm_rockboxlogo, (LCD_WIDTH - BMPWIDTH_rockboxlogo) / 2, 10);
 #if defined(BOOT_LOGO_NOTE) && defined(HAVE_LCD_COLOR)
-    /* the target's note under the logo, in red (yp3.h: an unofficial
-     * port) */
+    /* the target's note under the logo, in light grey (yp3.h: an
+     * unofficial port) */
     int note_w;
     unsigned fg = lcd_get_foreground();
     font_getstringsize(BOOT_LOGO_NOTE, &note_w, NULL, FONT_SYSFIXED);
-    lcd_set_foreground(LCD_RGBPACK(230, 50, 40));
+    lcd_set_foreground(LCD_RGBPACK(200, 200, 200));
     lcd_putsxy((LCD_WIDTH - note_w) / 2, 10 + BMPHEIGHT_rockboxlogo + font_h,
                BOOT_LOGO_NOTE);
     lcd_set_foreground(fg);

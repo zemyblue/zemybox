@@ -242,11 +242,29 @@ static void skin_load(enum skinnable_screens skin, enum screen_type screen,
 #endif
 }
 
+#ifdef PCMREC_LOWMEM
+/* The recording screen needs ~88 KiB of a ~147 KiB heap; the theme's status
+ * bar (with its menu icons) and WPS held ~66 KiB of it, and recording never
+ * started (2026-12-06). While set, both load their small built-in skins. */
+static bool skins_for_recording;
+void skin_set_recording_mode(bool on)
+{
+    skins_for_recording = on;
+}
+#endif
+
 static char* get_skin_filename(enum skinnable_screens skin, enum screen_type screen,
                                char *buf, size_t buf_size)
 {
     (void)screen;
     char *setting = NULL, *ext = NULL;
+#ifdef PCMREC_LOWMEM
+    if (skins_for_recording && (skin == CUSTOM_STATUSBAR || skin == WPS))
+    {
+        buf[0] = '\0';     /* the built-in skin */
+        return buf;
+    }
+#endif
     switch (skin)
     {
         case CUSTOM_STATUSBAR:

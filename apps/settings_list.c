@@ -342,7 +342,11 @@ static const char graphic_numeric[] = "graphic,numeric";
 #else
 #define DEFAULT_WPSNAME  "cabbiev2"
 #endif
+#ifdef YP3_SL6801   /* its menus: the main menu as a grid of icons */
+#define DEFAULT_SBSNAME  "CoverFull128"
+#else
 #define DEFAULT_SBSNAME  "-"
+#endif
 #define DEFAULT_FMS_NAME "cabbiev2"
 
 #if LCD_HEIGHT <= 64
@@ -1513,7 +1517,15 @@ const struct settings_list settings[] = {
 
 #ifdef HAVE_BACKLIGHT
     OFFON_SETTING(0, bl_filter_first_keypress,
-                  LANG_BACKLIGHT_FILTER_FIRST_KEYPRESS, false,
+                  LANG_BACKLIGHT_FILTER_FIRST_KEYPRESS,
+#ifdef YP3_SL6801
+                  /* a key on a dark screen only lights it: the centre
+                   * paused the music when it was meant to wake the screen
+                   * (user, 2026-12-06) */
+                  true,
+#else
+                  false,
+#endif
                   "backlight filters first keypress", NULL),
 #ifdef HAVE_REMOTE_LCD
     OFFON_SETTING(0, remote_bl_filter_first_keypress,

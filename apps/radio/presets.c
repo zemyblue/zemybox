@@ -363,7 +363,13 @@ int handle_radio_add_preset(void)
         if (presets != NULL)
         {
             buf[0] = '\0';
+#ifdef YP3_SL6801
+            /* no keyboard: an unnamed preset shows its frequency, and
+             * "Rename" in the preset list names it */
+            if (true)
+#else
             if (!kbd_input(buf, sizeof(buf), NULL))
+#endif
             {
                 struct fmstation * const fms = &presets->fmstation[num_presets];
                 strcpy(fms->name, buf);
@@ -474,8 +480,16 @@ int preset_list_save(void)
         struct fmstation_buf *p = presets_get();
         char *filepreset = p->filepreset;
 
+#ifdef YP3_SL6801
+        /* no file name to type: the presets go to presets/preset01.fmr,
+         * written over (stations are added and deleted in the list) */
+        snprintf(filepreset, MAX_PATH, "%s/preset01.fmr", FMPRESET_PATH);
+        radio_save_presets();
+        bad_file_name = false;
+#else
         create_numbered_filename(filepreset, FMPRESET_PATH, "preset",
                                  ".fmr", 2 IF_CNFN_NUM_(, NULL));
+#endif
 
         while(bad_file_name)
         {

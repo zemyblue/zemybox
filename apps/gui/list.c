@@ -665,6 +665,37 @@ bool gui_synclist_do_button(struct gui_synclist * lists, int *actionptr)
     /* repeat actions block list wraparound */
     bool allow_wrap = lists->wraparound;
 
+#ifdef YP3_SL6801
+    /* A list the theme draws as a grid (the main menu): |<< and >>| step one
+     * item, M and VOL one row; the centre key still opens the item */
+    int cols = skinlist_get_columns(SCREEN_MAIN, lists);
+    if (cols > 1)
+    {
+        int button = BUTTON_NONE, step = 0;
+        get_action_statuscode(&button);
+        if (action == ACTION_STD_OK && (button & BUTTON_RIGHT))
+            step = 1;
+        else if (action == ACTION_STD_CANCEL && (button & BUTTON_LEFT))
+            step = -1;
+        else if (action == ACTION_STD_PREV || action == ACTION_STD_PREVREPEAT)
+            step = -cols;
+        else if (action == ACTION_STD_NEXT || action == ACTION_STD_NEXTREPEAT)
+            step = cols;
+        if (step)
+        {
+            int item = lists->selected_item + step;
+            if (step == 1 || step == -1)    /* left/right wrap around */
+                item = (item + lists->nb_items) % lists->nb_items;
+            if (item >= 0 && item < lists->nb_items)  /* no row: stay */
+            {
+                gui_synclist_select_item(lists, item);
+                gui_synclist_draw(lists);
+            }
+            *actionptr = step > 0 ? ACTION_STD_NEXT : ACTION_STD_PREV;
+            return true;
+        }
+    }
+#endif
     switch (action)
     {
         case ACTION_REDRAW:

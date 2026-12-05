@@ -288,6 +288,10 @@ void sound_settings_apply(void);
  * skin buffer is reset properly
  */
 void settings_apply_skins(void);
+#ifdef PCMREC_LOWMEM
+/* the built-in status bar and WPS while recording: settings_apply_skins() after */
+void skin_set_recording_mode(bool on);
+#endif
 
 void settings_apply(bool read_disk);
 void settings_apply_pm_range(void);

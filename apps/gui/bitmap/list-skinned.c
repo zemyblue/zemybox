@@ -144,6 +144,14 @@ int skinlist_get_line_count(enum screen_type screen, struct gui_synclist *list)
         return  (parent->height / listcfg[screen]->height);
 }
 
+/* Columns of the grid this list is drawn as, or 0 when it is not a grid */
+int skinlist_get_columns(enum screen_type screen, struct gui_synclist *list)
+{
+    if (!skinlist_is_configured(screen, list) || !listcfg[screen]->tile)
+        return 0;
+    return list->parent[screen]->width / listcfg[screen]->width;
+}
+
 static int current_item;
 static int current_nbitems;
 bool skinlist_needs_scrollbar(enum screen_type screen)

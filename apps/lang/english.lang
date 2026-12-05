@@ -89,16 +89,19 @@
 # This is the first item, and will be shown when P2STR is passed a NULL pointer
 <phrase>
   id: LANG_ROCKBOX_TITLE
-  desc: main menu title
+  desc: main menu title (yp3: the zemybox music build, based on Rockbox)
   user: core
   <source>
     *: "Rockbox"
+    yp3: "zemybox"
   </source>
   <dest>
     *: "Rockbox"
+    yp3: "zemybox"
   </dest>
   <voice>
     *: "Rockbox"
+    yp3: "zemybox"
   </voice>
 </phrase>
 <phrase>
@@ -17669,5 +17672,209 @@
   <voice>
     *: none
     yp3: "Not enough memory"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_START_NOW
+  desc: yp3 recording menu: open the recording screen and start
+  user: core
+  <source>
+    *: none
+    yp3: "Start recording"
+  </source>
+  <dest>
+    *: none
+    yp3: "Start recording"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Start recording"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_LIBRARY
+  desc: yp3 recording menu: the recordings folder
+  user: core
+  <source>
+    *: none
+    yp3: "Recordings"
+  </source>
+  <dest>
+    *: none
+    yp3: "Recordings"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Recordings"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_HIGH_QUALITY
+  desc: yp3 recording menu: WAV stereo
+  user: core
+  <source>
+    *: none
+    yp3: "High quality"
+  </source>
+  <dest>
+    *: none
+    yp3: "High quality"
+  </dest>
+  <voice>
+    *: none
+    yp3: "High quality"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_NORMAL_QUALITY
+  desc: yp3 recording menu: MP3 mono
+  user: core
+  <source>
+    *: none
+    yp3: "Normal quality"
+  </source>
+  <dest>
+    *: none
+    yp3: "Normal quality"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Normal quality"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_VOICE_ACTIVATED
+  desc: yp3 recording menu: record only while there is sound
+  user: core
+  <source>
+    *: none
+    yp3: "Voice activated"
+  </source>
+  <dest>
+    *: none
+    yp3: "Voice activated"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Voice activated"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_DETAILS
+  desc: yp3 recording menu: all the recording settings
+  user: core
+  <source>
+    *: none
+    yp3: "More settings"
+  </source>
+  <dest>
+    *: none
+    yp3: "More settings"
+  </dest>
+  <voice>
+    *: none
+    yp3: "More settings"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_NO_FILES
+  desc: yp3: the recordings folder does not exist yet
+  user: core
+  <source>
+    *: none
+    yp3: "No recordings yet"
+  </source>
+  <dest>
+    *: none
+    yp3: "No recordings yet"
+  </dest>
+  <voice>
+    *: none
+    yp3: "No recordings yet"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_NOW_RECORDING
+  desc: yp3 recording screen: recording runs
+  user: core
+  <source>
+    *: none
+    yp3: "Recording"
+  </source>
+  <dest>
+    *: none
+    yp3: "Recording"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Recording"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_WAITING_SOUND
+  desc: yp3 recording screen: voice activated, waiting for sound
+  user: core
+  <source>
+    *: none
+    yp3: "Waiting for sound"
+  </source>
+  <dest>
+    *: none
+    yp3: "Waiting for sound"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Waiting for sound"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_SAVE_ASK
+  desc: yp3 recording screen: keep the file just recorded?
+  user: core
+  <source>
+    *: none
+    yp3: "Save it?"
+  </source>
+  <dest>
+    *: none
+    yp3: "Save it?"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Save it?"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_SAVE_YES
+  desc: yp3 recording screen: keep the file
+  user: core
+  <source>
+    *: none
+    yp3: "Yes"
+  </source>
+  <dest>
+    *: none
+    yp3: "Yes"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Yes"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_REC_SAVE_NO
+  desc: yp3 recording screen: delete the file
+  user: core
+  <source>
+    *: none
+    yp3: "No"
+  </source>
+  <dest>
+    *: none
+    yp3: "No"
+  </dest>
+  <voice>
+    *: none
+    yp3: "No"
   </voice>
 </phrase>

@@ -704,6 +704,110 @@ static inline int action_wpsab_single(long button)
     return button;
 }
 
+#ifdef YP3_SL6801
+/* Volume mode: VOL opens a bar over the playback screen; there |<< and >>|
+ * change the volume by 1 dB, faster while held; VOL or the centre closes
+ * it, and so do a few seconds without a key. Returns a system event that
+ * must end the playback screen (USB), or 0. */
+#define VOLUME_MODE_TIMEOUT (3*HZ)
+static const struct button_mapping volume_mode_keys[] = {
+    { ACTION_SETTINGS_DEC,       BUTTON_LEFT,                BUTTON_NONE },
+    { ACTION_SETTINGS_DECREPEAT, BUTTON_LEFT|BUTTON_REPEAT,  BUTTON_NONE },
+    { ACTION_SETTINGS_INC,       BUTTON_RIGHT,               BUTTON_NONE },
+    { ACTION_SETTINGS_INCREPEAT, BUTTON_RIGHT|BUTTON_REPEAT, BUTTON_NONE },
+    { ACTION_STD_CANCEL,         BUTTON_DOWN,                BUTTON_NONE },
+    { ACTION_STD_CANCEL,         BUTTON_SELECT,              BUTTON_NONE },
+    LAST_ITEM_IN_LIST
+};
+
+static const struct button_mapping *get_volume_mode_keys(int context)
+{
+    (void)context;
+    return volume_mode_keys;
+}
+
+/* A held key speeds up: 1 step, then 2 after ~5 repeats, then 4 */
+static int volume_steps(bool repeat)
+{
+    static int run;
+    run = repeat ? run + 1 : 0;
+    return run < 5 ? 1 : (run < 12 ? 2 : 4);
+}
+
+static void volume_mode_draw(void)
+{
+    struct screen *display = &screens[SCREEN_MAIN];
+    struct viewport vp;
+    viewport_set_defaults(&vp, SCREEN_MAIN);
+    vp.x = 8; vp.y = 58; vp.width = LCD_WIDTH - 16; vp.height = 40;
+    vp.font = FONT_UI;
+    struct viewport *last = display->set_viewport(&vp);
+
+    display->set_drawmode(DRMODE_SOLID);
+    display->set_background(LCD_BLACK);
+    display->set_foreground(LCD_WHITE);
+    display->clear_viewport();
+    display->drawrect(0, 0, vp.width, vp.height);
+
+    int min = sound_min(SOUND_VOLUME), max = sound_max(SOUND_VOLUME);
+    int vol = global_status.volume;
+    char buf[32];
+    snprintf(buf, sizeof buf, "%s %d dB", str(LANG_VOLUME), vol / 10);
+    int w, h;
+    display->getstringsize(buf, &w, &h);
+    display->putsxy((vp.width - w) / 2, 4, buf);
+
+    int bx = 6, by = 4 + h + 4, bw = vp.width - 12, bh = 8;
+    display->drawrect(bx, by, bw, bh);
+    int fill = (bw - 4) * (vol - min) / (max - min);
+    display->set_foreground(LCD_RGBPACK(0xff, 0xd2, 0x00));
+    display->fillrect(bx + 2, by + 2, fill, bh - 4);
+    display->set_foreground(LCD_WHITE);
+
+    display->update_viewport();
+    display->set_viewport(last);
+}
+
+static long volume_mode(void)
+{
+    action_wait_for_release();  /* VOL may still be held */
+    volume_mode_draw();
+    long last_key = current_tick;
+    while (true)
+    {
+        int action = get_custom_action(CONTEXT_PLUGIN, HZ/2,
+                                       get_volume_mode_keys);
+        if (action != ACTION_NONE && action != ACTION_UNKNOWN)
+            last_key = current_tick;
+        switch (action)
+        {
+            case ACTION_SETTINGS_INC:
+            case ACTION_SETTINGS_INCREPEAT:
+                adjust_volume(volume_steps(action == ACTION_SETTINGS_INCREPEAT));
+                break;
+            case ACTION_SETTINGS_DEC:
+            case ACTION_SETTINGS_DECREPEAT:
+                adjust_volume(-volume_steps(action == ACTION_SETTINGS_DECREPEAT));
+                break;
+            case ACTION_STD_CANCEL:
+                action_wait_for_release();
+                return 0;
+            case ACTION_NONE:   /* also a key release: close only on time */
+            case ACTION_UNKNOWN:
+                if (TIME_AFTER(current_tick, last_key + VOLUME_MODE_TIMEOUT))
+                    return 0;
+                continue;
+            default:
+                if (default_event_handler(action) == SYS_USB_CONNECTED)
+                    return SYS_USB_CONNECTED;
+                continue;
+        }
+        setvol();
+        volume_mode_draw();
+    }
+}
+#endif /* YP3_SL6801 */
+
 /* The WPS can be left in two ways:
  *      a)  call a function, which draws over the wps. In this case, the wps
  *          will be still active (i.e. the below function didn't return)
@@ -841,6 +945,10 @@ long gui_wps_show(void)
 #endif /* def HAVE_HOTKEY */
             case ACTION_WPS_CONTEXT:
             {
+#ifdef YP3_SL6801
+                /* the menu must not take a key still held */
+                action_wait_for_release();
+#endif
                 gwps_leave_wps(true);
                 int retval = onplay(state->id3->path,
                        FILE_ATTR_AUDIO, CONTEXT_WPS, hotkey, ONPLAY_NO_CUSTOMACTION);
@@ -865,11 +973,16 @@ long gui_wps_show(void)
 
             case ACTION_WPS_BROWSE:
 #ifdef YP3_SL6801
-                /* left by holding M: the list must not take the held key */
+                /* left by holding the centre: the list must not take the held key */
                 action_wait_for_release();
-#endif
+                /* back to the screen the playback screen was opened from
+                 * (the main menu, or the list a track was picked in) */
+                gwps_leave_wps(true);
+                return GO_TO_PREVIOUS;
+#else
                 gwps_leave_wps(true);
                 return GO_TO_PREVIOUS_BROWSER;
+#endif
                 break;
 
                 /* play/pause */
@@ -880,21 +993,11 @@ long gui_wps_show(void)
             case ACTION_WPS_VOLUP: /* fall through */
             case ACTION_WPS_VOLDOWN:
 #ifdef YP3_SL6801
-            {
-                /* A held key speeds up: 1 step, then 2 after ~5 repeats, then
-                 * 4 (keymap-yp3.c repeats VOLUP/VOLDOWN while held) */
-                static long last_tick;
-                static int run, last_button;
-                if (button == last_button &&
-                    TIME_BEFORE(current_tick, last_tick + HZ/3))
-                    run++;
-                else
-                    run = 0;
-                last_tick = current_tick;
-                last_button = button;
-                int steps = run < 5 ? 1 : (run < 12 ? 2 : 4);
-                adjust_volume(button == ACTION_WPS_VOLUP ? steps : -steps);
-            }
+                /* VOL opens the volume mode (keymap-yp3.c) */
+                if (volume_mode() == SYS_USB_CONNECTED)
+                    return GO_TO_ROOT;
+                restore = true;
+                break;
 #else
                 if (button == ACTION_WPS_VOLUP)
                     adjust_volume(1);

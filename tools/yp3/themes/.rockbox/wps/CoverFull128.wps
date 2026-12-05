@@ -9,33 +9,29 @@
 #
 %wd
 %Fl(2,11-Galmuri9-Latin.fnt)
-%xl(A,lock-176x132x16.bmp,0,0,2)
-%xl(B,battery-176x132x16.bmp,0,0,10)
-%xl(C,volume-176x132x16.bmp,0,0,10)
-%xl(D,shuffle-176x132x16.bmp,0,0)
-%xl(E,repeat-176x132x16.bmp,0,0,4)
-%xl(F,playmode-176x132x16.bmp,0,0,5)
-%xl(btr,bt-128x160x16.bmp,5,0,3)
+%xl(L,st-lock.bmp,0,0)
+%xl(P,st-play.bmp,0,0,5)
+%xl(T,st-batt.bmp,0,0)
+%xl(btr,bt-128x160x16.bmp,0,0,3)
 %xl(btb,bb-128x160x16.bmp,0,0,6)
 %?C<%Vd(a)|%Vd(b)>
 
-#Status icons
+#Status band: clock left; right, the lock (only while the buttons are
+#locked), Bluetooth, play state (stop/play/pause/ffwd/rew) and the battery
 %V(0,0,128,15,1)%Vb(000000)
 
-%V(2,2,13,10,1)%Vb(000000)
-%?mh<%xd(Aa)|%xd(Ab)>
-%V(19,2,16,9,1)%Vb(000000)
-%?bp<%?bc<%xd(Ba)|%xd(Bb)>|%?bl<|%xd(Bc)|%xd(Bd)|%xd(Be)|%xd(Bf)|%xd(Bg)|%xd(Bh)|%xd(Bi)|%xd(Bj)>>
-%V(39,2,13,9,1)%Vb(000000)
-%?pv<%xd(Ca)|%xd(Cb)|%xd(Cc)|%xd(Cd)|%xd(Ce)|%xd(Cf)|%xd(Cg)|%xd(Ch)|%xd(Ci)|%xd(Cj)>
-%V(62,3,15,8,1)%Vb(000000)
-%?ps<%xd(D)>
-%V(80,0,11,15,1)%Vb(000000)
-%?mm<|%xd(Ea)|%xd(Eb)|%xd(Ec)|%xd(Ed)>
-%V(95,1,10,11,1)%Vb(000000)
-%?mp<%xd(Fa)|%xd(Fb)|%xd(Fc)|%xd(Fd)|%xd(Fe)>
-%V(112,2,12,9,1)%Vb(000000)
+%V(2,2,40,11,2)%Vf(ffffff)%Vb(000000)
+%cH:%cM
+%V(70,3,7,9,1)%Vb(000000)
+%?mh<%xd(L)|>
+%V(80,2,12,9,1)%Vb(000000)
 %xd(btr,%Bt,-1)%xd(btb,%Bb,-1)
+%V(95,3,9,9,1)%Vb(000000)
+%xd(P,%mp)
+%V(107,3,19,9,1)%Vb(000000)
+%xd(T)
+%V(109,5,13,5,1)%Vf(ffffff)%Vb(000000)
+%bl(0,0,13,5,noborder)
 
 #Album art, the full height between the bands
 %Vl(a,0,15,128,114,1)%Vb(000000)

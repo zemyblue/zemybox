@@ -1861,6 +1861,11 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
     /* lock buflib out due to possible yields */
     tree_lock_cache(c);
     struct tagentry *dptr = core_get_data(c->cache.entries_handle);
+    /* Each entry's album name serves only "All tracks" sorted by album:
+     * kept for every list it filled the 8 KiB name buffer at ~80 tracks of
+     * a long Korean album, and a full buffer leaves the list unsorted
+     * (season 05, 148 tracks, came in card order; user, 2026-12-06). */
+    const bool want_album = c->currtable == TABLE_ALLSUBENTRIES_SORTED_BY_ALBUMS;
 
     if (tag != tag_title && tag != tag_filename)
     {
@@ -1952,7 +1957,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
                 {
                     namebufused += strlen(dptr->name)+1;
                     dptr->album_name = core_get_data(c->cache.name_buffer_handle)+namebufused;
-                    if ((c->cache.name_buffer_size - namebufused) > 0 &&
+                    if ((c->cache.name_buffer_size - namebufused) > 0 && want_album &&
                         tagcache_retrieve(&tcs, tcs.idx_id, tag_album, dptr->album_name,
                                     c->cache.name_buffer_size - namebufused))
                         namebufused += strlen(dptr->album_name)+1;
@@ -1983,7 +1988,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
                 {
                     namebufused += strlen(dptr->name)+1; /* include NULL */
                     dptr->album_name = core_get_data(c->cache.name_buffer_handle)+namebufused;
-                    if ((c->cache.name_buffer_size - namebufused) > 0 &&
+                    if ((c->cache.name_buffer_size - namebufused) > 0 && want_album &&
                             tagcache_retrieve(&tcs, tcs.idx_id, tag_album, dptr->album_name,
                                       c->cache.name_buffer_size - namebufused))
                         namebufused += strlen(dptr->album_name)+1;
@@ -2015,7 +2020,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
                 if (!buffer_full)
                 {
                     dptr->album_name = core_get_data(c->cache.name_buffer_handle)+namebufused;
-                    if (tagcache_retrieve(&tcs, tcs.idx_id, tag_album, dptr->album_name,
+                    if (want_album && tagcache_retrieve(&tcs, tcs.idx_id, tag_album, dptr->album_name,
                                       c->cache.name_buffer_size - namebufused))
                         namebufused += strlen(dptr->album_name)+1;
                     else

@@ -918,8 +918,413 @@ static void recording_step_levels(int setting_id, int steps)
 
 bool recording_start_automatic = false;
 
+#ifdef YP3_SL6801
+/* The YP3's recording screen (user, 2026-12-06, after a stock player's):
+ * the file name, a microphone, the time in big digits and the state, all
+ * drawn here with no theme and no bitmap (the heap is the recording
+ * buffer's). Centre pauses and resumes, Left stops and asks whether to keep
+ * the file. Settings are in the Recording menu (root_menu.c). */
+#define YREC_BG     LCD_RGBPACK(22, 30, 70)
+#define YREC_FG     LCD_RGBPACK(255, 255, 255)
+#define YREC_MIC    LCD_RGBPACK(240, 140, 170)
+#define YREC_RED    LCD_RGBPACK(230, 40, 40)
+#define YREC_WAIT   LCD_RGBPACK(255, 210, 0)
+#define YREC_BOX    LCD_RGBPACK(50, 80, 170)
+#define YREC_SEL    LCD_RGBPACK(40, 150, 240)
+#define YREC_BTN    LCD_RGBPACK(110, 130, 180)
+
+static struct screen *yrec_d;
+
+static int yrec_isqrt(int n)
+{
+    int r = 0;
+    while ((r + 1) * (r + 1) <= n)
+        r++;
+    return r;
+}
+
+static void yrec_disc(int cx, int cy, int r)
+{
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = yrec_isqrt(r * r - dy * dy);
+        yrec_d->hline(cx - dx, cx + dx, cy + dy);
+    }
+}
+
+static void yrec_text_centre(int y, const char *s)
+{
+    int w, h;
+    yrec_d->getstringsize(s, &w, &h);
+    yrec_d->putsxy(w < LCD_WIDTH ? (LCD_WIDTH - w) / 2 : 0, y, s);
+}
+
+/* the microphone: a striped capsule in a U-shaped holder on a stand */
+static void yrec_draw_mic(int cx, int top)
+{
+    const int r = 13, cyt = top + r, cyb = top + 30;
+    yrec_d->set_foreground(YREC_MIC);
+    yrec_disc(cx, cyt, r);
+    yrec_d->fillrect(cx - r, cyt, 2 * r + 1, cyb - cyt);
+    yrec_disc(cx, cyb, r);
+    yrec_d->set_foreground(YREC_BG);
+    for (int y = cyt - 4; y < cyb + 6; y += 7)
+        yrec_d->fillrect(cx - r + 3, y, 2 * r - 5, 2);
+    /* the holder: the lower half of a ring, sides up to the capsule's middle */
+    const int ro = r + 7, ri = r + 4;
+    yrec_d->set_foreground(YREC_MIC);
+    for (int dy = 0; dy <= ro; dy++) {
+        int xo = yrec_isqrt(ro * ro - dy * dy);
+        if (dy > ri) {
+            yrec_d->hline(cx - xo, cx + xo, cyb + dy);
+        } else {
+            int xi = yrec_isqrt(ri * ri - dy * dy);
+            yrec_d->hline(cx - xo, cx - xi, cyb + dy);
+            yrec_d->hline(cx + xi, cx + xo, cyb + dy);
+        }
+    }
+    yrec_d->fillrect(cx - ro, cyb - 8, ro - ri + 1, 8);
+    yrec_d->fillrect(cx + ri, cyb - 8, ro - ri + 1, 8);
+    yrec_d->fillrect(cx - 2, cyb + ro, 5, 7);
+    yrec_d->fillrect(cx - 12, cyb + ro + 7, 25, 3);
+}
+
+/* seven-segment digits, 11x20: a b c d e f g = bits 0..6 */
+#define YREC_DW 11
+#define YREC_DH 20
+#define YREC_T  2
+static void yrec_digit(int x, int y, int n)
+{
+    static const unsigned char seg[10] =
+        { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+    const int w = YREC_DW, h = YREC_DH, t = YREC_T, m = (YREC_DH - YREC_T) / 2;
+    unsigned s = seg[n % 10];
+    if (s & 0x01) yrec_d->fillrect(x, y, w, t);
+    if (s & 0x02) yrec_d->fillrect(x + w - t, y, t, m + t);
+    if (s & 0x04) yrec_d->fillrect(x + w - t, y + m, t, h - m);
+    if (s & 0x08) yrec_d->fillrect(x, y + h - t, w, t);
+    if (s & 0x10) yrec_d->fillrect(x, y + m, t, h - m);
+    if (s & 0x20) yrec_d->fillrect(x, y, t, m + t);
+    if (s & 0x40) yrec_d->fillrect(x, y + m, w, t);
+}
+
+static void yrec_draw_time(int y, unsigned secs)
+{
+    int v[3] = { (int)(secs / 3600) % 100, (int)(secs / 60) % 60,
+                 (int)(secs % 60) };
+    const int gap = 2, colon = 5;
+    int x = (LCD_WIDTH - (6 * YREC_DW + 2 * colon + 7 * gap)) / 2;
+    yrec_d->set_foreground(YREC_FG);
+    for (int i = 0; i < 3; i++) {
+        yrec_digit(x, y, v[i] / 10);
+        x += YREC_DW + gap;
+        yrec_digit(x, y, v[i] % 10);
+        x += YREC_DW + gap;
+        if (i < 2) {
+            yrec_d->fillrect(x + 1, y + 5, 2, 2);
+            yrec_d->fillrect(x + 1, y + YREC_DH - 7, 2, 2);
+            x += colon + gap;
+        }
+    }
+}
+
+static void yrec_draw_top(void)
+{
+    char buf[8];
+    struct tm *tm = get_time();
+    yrec_d->set_foreground(YREC_FG);
+    snprintf(buf, sizeof buf, "%02d:%02d", tm->tm_hour, tm->tm_min);
+    yrec_d->putsxy(3, 1, buf);
+    /* battery: an outline with a nub, filled by the level */
+    int x = LCD_WIDTH - 22, lvl = battery_level();
+    yrec_d->drawrect(x, 3, 17, 9);
+    yrec_d->fillrect(x + 17, 5, 2, 5);
+    if (lvl > 0)
+        yrec_d->fillrect(x + 2, 5, (13 * MIN(lvl, 100) + 99) / 100, 5);
+}
+
+enum yrec_state { YREC_RECORDING, YREC_PAUSED, YREC_WAITING };
+
+static void yrec_draw(enum yrec_state st, unsigned secs, bool have_file)
+{
+    yrec_d->set_viewport(NULL);
+    yrec_d->setfont(FONT_UI);
+    yrec_d->set_drawmode(DRMODE_SOLID);
+    yrec_d->set_background(YREC_BG);
+    yrec_d->clear_display();
+    yrec_draw_top();
+    yrec_d->set_foreground(YREC_FG);
+    if (have_file) {
+        /* the name without its folder and R_MIC_-style prefix; still too
+         * wide, its end (time and type) as the stock player shows it */
+        const char *name = strrchr(path_buffer, '/');
+        name = name ? name + 1 : path_buffer;
+        const char *us = strrchr(name, '_');
+        if (us && us[1])
+            name = us + 1;
+        int w, h;
+        yrec_d->getstringsize(name, &w, &h);
+        while (w > LCD_WIDTH - 4 && name[1]) {
+            name++;
+            yrec_d->getstringsize(name, &w, &h);
+        }
+        yrec_text_centre(17, name);
+    }
+    yrec_draw_mic(LCD_WIDTH / 2, 36);
+    yrec_draw_time(108, secs);
+    /* the state: a red dot, two bars, or waiting for sound */
+    const int y = 138;
+    const char *label;
+    int w, h;
+    if (st == YREC_RECORDING)
+        label = str(LANG_REC_NOW_RECORDING);
+    else if (st == YREC_PAUSED)
+        label = str(LANG_PAUSE);
+    else
+        label = str(LANG_REC_WAITING_SOUND);
+    yrec_d->getstringsize(label, &w, &h);
+    int x = (LCD_WIDTH - (w + 14)) / 2;
+    if (x < 0)
+        x = 0;
+    if (st == YREC_RECORDING) {
+        yrec_d->set_foreground(YREC_RED);
+        yrec_disc(x + 5, y + h / 2, 5);
+    } else if (st == YREC_PAUSED) {
+        yrec_d->set_foreground(YREC_FG);
+        yrec_d->fillrect(x + 1, y + h / 2 - 5, 3, 11);
+        yrec_d->fillrect(x + 7, y + h / 2 - 5, 3, 11);
+    } else {
+        yrec_d->set_foreground(YREC_WAIT);
+        yrec_disc(x + 5, y + h / 2, 3);
+    }
+    yrec_d->set_foreground(st == YREC_WAITING ? YREC_WAIT : YREC_FG);
+    yrec_d->putsxy(x + 14, y, label);
+    yrec_d->update();
+}
+
+/* "Save it?" with Yes and No: Left/Right choose, Centre decides. Anything
+ * that leaves without a choice keeps the file. */
+static bool yrec_ask_save(void)
+{
+    int sel = 0;
+    while (true) {
+        int w, h;
+        yrec_d->set_viewport(NULL);
+        yrec_d->setfont(FONT_UI);
+        yrec_d->set_drawmode(DRMODE_SOLID);
+        yrec_d->set_foreground(YREC_BOX);
+        yrec_d->fillrect(8, 46, LCD_WIDTH - 16, 70);
+        yrec_d->set_foreground(YREC_FG);
+        yrec_d->drawrect(8, 46, LCD_WIDTH - 16, 70);
+        yrec_d->set_background(YREC_BOX);
+        yrec_text_centre(60, str(LANG_REC_SAVE_ASK));
+        for (int i = 0; i < 2; i++) {
+            const char *s = str(i ? LANG_REC_SAVE_NO : LANG_REC_SAVE_YES);
+            int bx = i ? LCD_WIDTH / 2 + 3 : 15, bw = LCD_WIDTH / 2 - 18;
+            unsigned bg = (i == sel) ? YREC_SEL : YREC_BTN;
+            yrec_d->set_foreground(bg);
+            yrec_d->fillrect(bx, 88, bw, 20);
+            yrec_d->set_foreground(YREC_FG);
+            yrec_d->set_background(bg);
+            yrec_d->getstringsize(s, &w, &h);
+            yrec_d->putsxy(bx + (bw - w) / 2, 88 + (20 - h) / 2, s);
+        }
+        yrec_d->set_background(YREC_BG);
+        yrec_d->update();
+
+        int button = get_action(CONTEXT_RECSCREEN, HZ);
+        switch (button) {
+        case ACTION_SETTINGS_DEC:
+            sel = 0;
+            break;
+        case ACTION_SETTINGS_INC:
+        case ACTION_SETTINGS_INCREPEAT:
+            sel = 1;
+            break;
+        case ACTION_REC_PAUSE:
+            return sel == 0;
+        case ACTION_STD_CANCEL:
+            return true;
+        default:
+            if (IS_SYSEVENT(button)) {
+                default_event_handler(button);
+                return true;
+            }
+            break;
+        }
+    }
+}
+
+/* Voice-activated recording starts here: the stock listener only resumes a
+ * paused file or starts a new one once recording runs. */
+static void yrec_trigger_listener(int status)
+{
+    if (status == TRIG_GO && !(audio_status() & AUDIO_STATUS_RECORD)) {
+        rec_status |= RCSTAT_HAVE_RECORDED;
+        rec_command(RECORDING_CMD_START);
+        last_seconds = 0;
+        return;
+    }
+    trigger_listener(status);
+}
+
+static bool yp3_recording_screen(void)
+{
+    struct audio_recording_options rec_options;
+    bool done = false, recorded = false, user_paused = false, keep = true;
+    bool usb = false;
+    unsigned secs = 0;
+    long next_draw = 0;
+    int last_stat = -1;
+
+    yrec_d = &screens[SCREEN_MAIN];
+    recording_start_automatic = false;  /* an alarm's start is this one */
+    rec_status = RCSTAT_IN_RECSCREEN;
+    path_buffer[0] = '\0';
+    push_current_activity(ACTIVITY_RECORDING);
+#ifdef PCMREC_LOWMEM
+    skin_set_recording_mode(true);
+    settings_apply_skins();
+#endif
+    FOR_NB_SCREENS(i)
+        viewportmanager_theme_enable(i, false, NULL);
+
+    int keyclick = global_settings.keyclick;
+    global_settings.keyclick = 0;
+    talk_disable(true);
+    pm_reset_clipcount();
+    pm_activate_clipcount(false);
+    settings_apply_trigger();
+
+    audio_init_recording();
+#ifdef PCMREC_LOWMEM
+    if (!audio_recording_ready()) {
+        splash(HZ*2, ID2P(LANG_REC_NO_MEMORY));
+        goto out;
+    }
+#endif
+    sound_set_volume(global_status.volume);
+    rec_init_recording_options(&rec_options);
+    rec_set_recording_options(&rec_options);
+    if (rec_create_directory() < 0)
+        goto out;
+
+    if (global_settings.rec_trigger_mode == TRIG_MODE_OFF) {
+        rec_status |= RCSTAT_HAVE_RECORDED;
+        rec_command(RECORDING_CMD_START);
+    } else {
+        peak_meter_trigger(true);
+        peak_meter_set_trigger_listener(&yrec_trigger_listener);
+    }
+
+    while (!done) {
+        peak_meter_peek();          /* the trigger runs on the peaks */
+        int stat = audio_status();
+        if (stat & AUDIO_STATUS_RECORD)
+            recorded = true;
+        unsigned s = audio_recorded_time() / HZ;
+        if (stat != last_stat || s != secs || TIME_AFTER(current_tick, next_draw)) {
+            enum yrec_state st = YREC_WAITING;
+            if ((stat & AUDIO_STATUS_RECORD) && !(stat & AUDIO_STATUS_PAUSE))
+                st = YREC_RECORDING;
+            else if ((stat & AUDIO_STATUS_PAUSE) && user_paused)
+                st = YREC_PAUSED;
+            else if (global_settings.rec_trigger_mode == TRIG_MODE_OFF
+                     && (stat & AUDIO_STATUS_PAUSE))
+                st = YREC_PAUSED;
+            secs = s;
+            last_stat = stat;
+            next_draw = current_tick + HZ;
+            yrec_draw(st, secs, recorded && path_buffer[0]);
+        }
+        if (audio_num_recorded_bytes() >= MAX_FILE_SIZE)
+            rec_command(RECORDING_CMD_START_NEWFILE);
+        if (stat & AUDIO_STATUS_ERROR) {
+            splash(HZ*2, str(LANG_DISK_FULL));
+            audio_error_clear();
+            break;
+        }
+
+        int button = get_action(CONTEXT_RECSCREEN, HZ/10);
+        switch (button) {
+        case ACTION_REC_PAUSE:
+            if (stat & AUDIO_STATUS_RECORD) {
+                if (stat & AUDIO_STATUS_PAUSE) {
+                    rec_command(RECORDING_CMD_RESUME);
+                    user_paused = false;
+                } else {
+                    rec_command(RECORDING_CMD_PAUSE);
+                    user_paused = true;
+                }
+            }
+            break;
+        case ACTION_SETTINGS_DEC:
+        case ACTION_STD_CANCEL:
+            done = true;
+            break;
+        case SYS_USB_CONNECTED:
+            if (!(stat & AUDIO_STATUS_RECORD)) {
+                usb = true;
+                done = true;
+            }
+            break;
+        case SYS_POWEROFF:
+        case SYS_REBOOT:
+            peak_meter_trigger(false);
+            peak_meter_set_trigger_listener(NULL);
+            rec_command(RECORDING_CMD_STOP);
+            default_event_handler(button);
+            done = true;
+            break;
+        default:
+            if (IS_SYSEVENT(button))
+                default_event_handler(button);
+            break;
+        }
+    }
+
+    peak_meter_trigger(false);
+    peak_meter_set_trigger_listener(NULL);
+    rec_command(RECORDING_CMD_STOP);
+    /* a held Left would answer the question at once */
+    action_wait_for_release();
+    if (recorded && path_buffer[0])
+        keep = yrec_ask_save();
+
+out:
+    rec_command(RECORDING_CMD_STOP);
+    audio_close_recording();
+    if (!keep)
+        remove(path_buffer);
+    rec_set_source(AUDIO_SRC_PLAYBACK, SRCF_PLAYBACK);
+    talk_disable(false);
+    global_settings.keyclick = keyclick;
+    rec_status &= ~RCSTAT_IN_RECSCREEN;
+    sound_settings_apply();
+    FOR_NB_SCREENS(i) {
+        screens[i].set_viewport(NULL);
+        screens[i].setfont(FONT_UI);
+        viewportmanager_theme_undo(i, false);
+    }
+    if (rec_status & (RCSTAT_CREATED_DIRECTORY | RCSTAT_HAVE_RECORDED))
+        reload_directory();
+#ifdef PCMREC_LOWMEM
+    skin_set_recording_mode(false);
+    settings_apply_skins();
+#endif
+    settings_save();
+    pop_current_activity();
+    if (usb)
+        default_event_handler(SYS_USB_CONNECTED);
+    return usb;
+}
+#endif /* YP3_SL6801 */
+
 bool recording_screen(bool no_source)
 {
+#ifdef YP3_SL6801
+    (void)no_source;
+    return yp3_recording_screen();
+#endif
     int button;
     int done = -1;      /* negative to re-init, positive to quit, zero to run */
     char buf[32];       /* for preparing strings */
@@ -981,6 +1386,11 @@ bool recording_screen(bool no_source)
     struct audio_recording_options rec_options;
     rec_status = RCSTAT_IN_RECSCREEN;
     push_current_activity(ACTIVITY_RECORDING);
+#ifdef PCMREC_LOWMEM
+    /* the theme's skins give their memory to the recording buffer */
+    skin_set_recording_mode(true);
+    settings_apply_skins();
+#endif
 
 #if (CONFIG_STORAGE & STORAGE_ATA) && (CONFIG_LED == LED_REAL) \
    && !defined(SIMULATOR)
@@ -1849,6 +2259,11 @@ rec_abort:
     ata_set_led_enabled(true);
 #endif
 
+#ifdef PCMREC_LOWMEM
+    /* the recording buffer is freed (audio_close_recording()): the theme back */
+    skin_set_recording_mode(false);
+    settings_apply_skins();
+#endif
     settings_save();
     pop_current_activity();
     return (rec_status & RCSTAT_BEEN_IN_USB_MODE) != 0;

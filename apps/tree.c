@@ -1397,9 +1397,13 @@ void tree_restore(void)
 
 #ifdef HAVE_TAGCACHE
 #ifdef TAGCACHE_LOWMEM
+#ifndef YP3_SL6801
     /* files may have changed over USB: auto update in the foreground */
     if (global_settings.tagcache_autoupdate)
         tagcache_build_now(false);
+#endif
+    /* YP3: never after USB either, only from Settings > Database (user,
+     * 2026-12-06): the walk is long and the music waits for it. */
 #else
     tagcache_start_scan();
 #endif

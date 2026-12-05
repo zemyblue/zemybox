@@ -508,8 +508,14 @@ MENUITEM_FUNCTION(main_menu_config_item, 0, ID2P(LANG_MAIN_MENU),
 /***********************************/
 /*    MAIN MENU                    */
 
+#if defined(YP3_SL6801) && defined(HAVE_TAGCACHE)
+extern const struct menu_item_ex tagcache_menu; /* settings_menu.c */
+#endif
 MAKE_MENU(main_menu_, ID2P(LANG_SETTINGS), NULL,
         Icon_Submenu_Entered,
+#if defined(YP3_SL6801) && defined(HAVE_TAGCACHE)
+        &tagcache_menu, /* update/initialise near the top, not 3 menus deep */
+#endif
         &sound_settings,
         &playback_settings,
 #ifdef HAVE_BLUETOOTH
@@ -524,6 +530,9 @@ MAKE_MENU(main_menu_, ID2P(LANG_SETTINGS), NULL,
 #endif
         &main_menu_config_item,
         &manage_settings,
+#ifdef YP3_SL6801
+        &info_menu,     /* System: not on this build's main menu */
+#endif
         );
 /*    MAIN MENU                    */
 /***********************************/

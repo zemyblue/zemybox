@@ -1,0 +1,54 @@
+# CoverFull128 menus. The main menu is a 3x3 grid: a 32x32 icon with a short
+# name under it, the selected one's name in yellow. Every other list is drawn
+# the built-in way (%Lb(none,...)). The status icons are the playback screen's
+# (the built-in bar, %wi, stops skinned lists from drawing).
+# Icons: menu-32.bmp, ten 32x32 tiles with Tango icons (public domain, from
+# icons/tango_icons.32x32.bmp) in main menu order, picked by the item's icon
+# (%LI: Icon_file_view_menu 29, Icon_Audio 0, Icon_Playback_menu 25,
+# Icon_Submenu_Entered 20, Icon_Recording 21, Icon_Radio_screen 28,
+# Icon_Playlist 2, Icon_Plugin 9, Icon_System_menu 24, and 18 for Bluetooth
+# (root_menu.c); see apps/gui/icon.h). The Bluetooth icon is drawn for this theme.
+# Names are short so three Korean letters fit a 42 px cell: database = 음악,
+# resume playback = 재생, playlists = 목록, plugins = 도구, Bluetooth = 연결.
+%Fl(2,11-Galmuri9-Latin.fnt)
+%xl(L,st-lock.bmp,0,0)
+%xl(P,st-play.bmp,0,0,5)
+%xl(T,st-batt.bmp,0,0)
+%xl(btr,bt-128x160x16.bmp,0,0,3)
+%xl(btb,bb-128x160x16.bmp,0,0,6)
+%xl(G,menu-32.bmp,0,0,10)
+%xl(I,__list_icons__,0,0)
+%?if(%cs,=,1)<%Lb(tile,42,48,tile)%VI(grid)|%Lb(none,1,1)%VI(list)%Vd(t)>
+
+%Vi(grid,1,15,126,144,1)%Vf(ffffff)%Vb(000000)
+%Vi(list,0,30,128,130,1)
+
+#Status band: clock left; right, the lock (only while the buttons are
+#locked), Bluetooth, play state (stop/play/pause/ffwd/rew) and the battery
+%V(0,0,128,15,1)%Vb(000000)
+
+%V(2,2,40,11,2)%Vf(ffffff)%Vb(000000)
+%cH:%cM
+%V(70,3,7,9,1)%Vb(000000)
+%?mh<%xd(L)|>
+%V(80,2,12,9,1)%Vb(000000)
+%xd(btr,%Bt,-1)%xd(btb,%Bb,-1)
+%V(95,3,9,9,1)%Vb(000000)
+%xd(P,%mp)
+%V(107,3,19,9,1)%Vb(000000)
+%xd(T)
+%V(109,5,13,5,1)%Vf(ffffff)%Vb(000000)
+%bl(0,0,13,5,noborder)
+
+#List title, outside the main menu
+%Vl(t,1,16,12,12,-)%Vb(000000)
+%xd(I,%Li)
+%Vl(t,15,15,113,15,1)%Vf(ffffff)%Vb(000000)
+%s%?Lt<%Lt|>
+
+#One main menu item in a 42x48 cell: the icon, then its name (yellow when
+#selected)
+%Vl(tile,5,1,32,32,-)%Vb(000000)
+%?if(%LI,=,29)<%xd(G,1)|%?if(%LI,=,0)<%xd(G,2)|%?if(%LI,=,25)<%xd(G,3)|%?if(%LI,=,20)<%xd(G,4)|%?if(%LI,=,21)<%xd(G,5)|%?if(%LI,=,28)<%xd(G,6)|%?if(%LI,=,2)<%xd(G,7)|%?if(%LI,=,9)<%xd(G,8)|%?if(%LI,=,24)<%xd(G,9)|%?if(%LI,=,18)<%xd(G,10)|>>>>>>>>>>
+%Vl(tile,0,34,42,14,1)%Vf(ffffff)%Vb(000000)
+%?Lc<%Vs(color,ffd200)|>%ac%s%?if(%LI,=,29)<파일|%?if(%LI,=,0)<음악|%?if(%LI,=,25)<재생|%?if(%LI,=,20)<설정|%?if(%LI,=,21)<녹음|%?if(%LI,=,28)<라디오|%?if(%LI,=,2)<목록|%?if(%LI,=,9)<도구|%?if(%LI,=,24)<시스템|%?if(%LI,=,18)<연결|>>>>>>>>>>

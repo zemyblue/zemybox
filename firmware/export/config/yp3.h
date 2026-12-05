@@ -283,7 +283,7 @@
 /* File lists in the small heap: names average 32 bytes here; 128 entries
  * were below an ordinary card's root ("Dir buffer is full" on every browse,
  * user 2026-10-21). */
-#define AVERAGE_FILENAME_LENGTH     32
+#define AVERAGE_FILENAME_LENGTH     40  /* 10 KiB names: a 148-track Korean album (2026-12-06) */
 #define MAX_FILES_IN_DIR_DEFAULT    256
 #define MAX_FILES_IN_DIR_MAX        512
 #define MAX_FILES_IN_DIR_STEP       32

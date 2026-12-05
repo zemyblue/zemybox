@@ -179,7 +179,11 @@ MENUITEM_FUNCTION(tc_import, 0, ID2P(LANG_TAGCACHE_IMPORT),
 MENUITEM_FUNCTION(tc_paths, 0, ID2P(LANG_SELECT_DATABASE_DIRS),
                   dirs_to_scan, NULL, Icon_NOICON);
 
+#ifdef YP3_SL6801   /* first in Settings there (main_menu.c): an icon */
+MAKE_MENU(tagcache_menu, ID2P(LANG_TAGCACHE), 0, Icon_Audio,
+#else
 MAKE_MENU(tagcache_menu, ID2P(LANG_TAGCACHE), 0, Icon_NOICON,
+#endif
 #ifdef HAVE_TC_RAMCACHE
                 &tagcache_ram,
 #endif
@@ -865,7 +869,7 @@ MAKE_MENU(settings_menu_item, ID2P(LANG_GENERAL_SETTINGS), 0,
           Icon_General_settings_menu,
           &wps_settings,
           &playlist_settings, &file_menu,
-#ifdef HAVE_TAGCACHE
+#if defined(HAVE_TAGCACHE) && !defined(YP3_SL6801)  /* YP3: first in Settings */
           &tagcache_menu,
 #endif
           &display_menu, &system_menu,

@@ -150,6 +150,18 @@ fi
 if [ -n "$BUILTIN_LANG_FONT" ]; then
     sed -i "s#^font: .*#font: /.rockbox/fonts/$BUILTIN_LANG_FONT.fnt#" "$C"/.rockbox/themes/*.cfg
 fi
+# every theme keeps the icon main menu: its menu skin becomes CoverFull128.sbs
+# (the main menu grid, status band and list title; each theme keeps its own
+# Now Playing screen). The grid picks a tile by the item's icon (%LI), which
+# needs icons shown; a theme with no icon set gets Tango's for its lists.
+for f in "$C"/.rockbox/themes/*.cfg; do
+    case $(basename "$f") in rockbox_failsafe.cfg) continue ;; esac
+    grep -q '^sbs:' "$f" || continue
+    sed -i -e 's#^sbs: .*#sbs: /.rockbox/wps/CoverFull128.sbs#' \
+           -e 's#^show icons: .*#show icons: on#' \
+           -e 's#^iconset: -$#iconset: /.rockbox/icons/tango_icons.12x12.bmp#' "$f"
+    grep -q '^show icons:' "$f" || echo 'show icons: on' >> "$f"
+done
 cp "$A/rockgpt-C2-3k.llm" "$C/.rockbox/rocks/apps/rockgpt.llm"
 cp "$A/draft-D0kd.llm" "$C/.rockbox/rocks/apps/rockgpt-draft.llm"
 # card files this build leaves out (tools/yp3/card-drop.txt)
@@ -161,6 +173,15 @@ for p in $(grep -v '^#' "$SRC/tools/yp3/card-drop.txt" 2>/dev/null); do
         rm -rf "$d/$n.rock" "$d/$n.ovl" "$d/$n" "$d/$n".* "$d/$n"-*.llm ;;
     esac
 done
+# No folder for what is not there (user, 2026-12-06): a game's or app's data
+# folder (.picross for picross) goes with its plugin, then every folder left
+# empty under rocks (demos, games) so the Tools menu lists only what runs.
+find "$C/.rockbox/rocks" -mindepth 2 -maxdepth 2 -type d -name '.?*' |
+while read -r d; do
+    n=$(basename "$d"); n=${n#.}
+    [ -f "$(dirname "$d")/$n.rock" ] || rm -rf "$d"
+done
+find "$C/.rockbox/rocks" -mindepth 1 -type d -empty -delete
 echo "module ID $(sed 's/.*= //; s/;//' module_build_id.lds); card tree $(du -sh "$C/.rockbox" | cut -f1)," \
      "$(find "$C/.rockbox/rocks" -name '*.rock' | wc -l) plugins," \
      "$(ls "$C/.rockbox/themes" | wc -l) themes"

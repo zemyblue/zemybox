@@ -24,10 +24,11 @@ static const struct button_mapping lists[] = {
     { ACTION_STD_MENU, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
     LAST_ITEM_IN_LIST__NEXTLIST(CONTEXT_STD)
 };
-/* Now Playing: Up acts on release so that holding it can stop. */
+/* Now Playing: M acts on release so that holding it can leave. */
 static const struct button_mapping wps[] = {
     { ACTION_WPS_PLAY, BUTTON_SELECT|BUTTON_REL, BUTTON_SELECT },
-    { ACTION_WPS_CONTEXT, BUTTON_SELECT|BUTTON_REPEAT, BUTTON_SELECT },
+    /* holding the centre does nothing here: held for 3 s it powers off
+     * (button-yp3.c) */
     { ACTION_WPS_SKIPPREV, BUTTON_LEFT|BUTTON_REL, BUTTON_LEFT },
     { ACTION_WPS_SKIPNEXT, BUTTON_RIGHT|BUTTON_REL, BUTTON_RIGHT },
     { ACTION_WPS_SEEKBACK, BUTTON_LEFT|BUTTON_REPEAT, BUTTON_NONE },
@@ -35,13 +36,12 @@ static const struct button_mapping wps[] = {
     { ACTION_WPS_STOPSEEK, BUTTON_LEFT|BUTTON_REL, BUTTON_LEFT|BUTTON_REPEAT },
     { ACTION_WPS_STOPSEEK, BUTTON_RIGHT|BUTTON_REL,
                            BUTTON_RIGHT|BUTTON_REPEAT },
-    { ACTION_WPS_VOLUP, BUTTON_UP|BUTTON_REL, BUTTON_UP },
-    /* holding Up (M) leaves to the file list; a tap raises the volume */
+    /* M: a tap opens the playback menu, holding it leaves the screen */
+    { ACTION_WPS_CONTEXT, BUTTON_UP|BUTTON_REL, BUTTON_UP },
     { ACTION_WPS_BROWSE, BUTTON_UP|BUTTON_REPEAT, BUTTON_NONE },
+    /* VOL, tapped or held: the volume mode (wps.c), where |<< and >>|
+     * change the volume */
     { ACTION_WPS_VOLDOWN, BUTTON_DOWN, BUTTON_NONE },
-    { ACTION_WPS_VOLDOWN, BUTTON_DOWN|BUTTON_REPEAT, BUTTON_NONE },
-    /* Up+Left leaves to the file list (there Up+Left again: main menu) */
-    { ACTION_WPS_BROWSE, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
     LAST_ITEM_IN_LIST
 };
 /* Option values: Up/Down change it. */

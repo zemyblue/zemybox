@@ -609,7 +609,9 @@ static void unicode_munge(unsigned char* string, unsigned char* utf8buf, int *le
                 }
                 string = str;
 
-                while ((i < *len) && (str[0] || str[1])) {
+                /* whole code units only: a frame cut to an odd length ends in
+                 * half a character, and the byte after it is not the frame's */
+                while ((i + 1 < *len) && (str[0] || str[1])) {
                     str+=2;
                     i += 2;
                 }
@@ -891,6 +893,15 @@ retry_with_limit:
         size = initial_size;
         lseek(fd, initial_pos, SEEK_SET);
         memset(buffer, 0, buffersize);
+
+        /* The strings found by the first pass point into the buffer just
+         * cleared, at their old places: a frame cut shorter this time moves
+         * every later string, and the old pointer would keep it (it is only
+         * set when NULL), now pointing into the middle of another string. */
+        for (i = 0; i < TAGLIST_SIZE; i++)
+            if (taglist[i].offset)
+                *(char **)((char *)entry + taglist[i].offset) = NULL;
+        entry->mb_track_id = NULL;
     }
 
     /*
