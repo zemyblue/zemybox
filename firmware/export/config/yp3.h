@@ -233,6 +233,18 @@
 #define TARGET_BUFFERING_STACK_SIZE (4 * 1024)
 #define TARGET_AUDIO_STACK_SIZE (3 * 1024)
 #define TARGET_SCROLL_STACK_SIZE (2 * 1024)
+#ifdef SIMULATOR
+/* The 64-bit simulator: frames are larger, and Linux refuses a signal stack
+ * (its threads) below MINSIGSTKSZ, which is over 5 KiB on arm64. */
+#undef TARGET_CODEC_STACK_SIZE
+#undef TARGET_BUFFERING_STACK_SIZE
+#undef TARGET_AUDIO_STACK_SIZE
+#undef TARGET_SCROLL_STACK_SIZE
+#define TARGET_CODEC_STACK_SIZE (64 * 1024)
+#define TARGET_BUFFERING_STACK_SIZE (64 * 1024)
+#define TARGET_AUDIO_STACK_SIZE (64 * 1024)
+#define TARGET_SCROLL_STACK_SIZE (64 * 1024)
+#endif
 #define HAVE_XIP_CODEPAGE_TABLES
 /* English UI for the first build; metadata keeps all codepage conversions. */
 #define HAVE_BUILTIN_LANGUAGE_ONLY
@@ -243,6 +255,16 @@
  * 64 KiB audio buffer. A 70x70 bitmap costs about 10 KiB there. Embedded
  * (ID3 APIC) JPEG art is skipped. */
 #define HAVE_ALBUMART
+/* ...loaded by the UI into one static bitmap of at most 114x114 (25.4 KiB .bss),
+ * never through the 64 KiB audio buffer: there the art had no room and the
+ * buffered bitmap crashed on USB during playback (2026-12-05). No radio art
+ * (radioart.c takes the whole heap for its buffer). */
+#define HAVE_STATIC_ALBUMART
+#define STATIC_ALBUMART_MAX_PIXELS (114*114)
+
+/* Lists: 1 px above and below each row; the 13 px Korean font has no gap of
+ * its own, so Hangul rows touched (apps/gui/list.c) */
+#define LIST_LINE_PADDING 2
 #define TAGCACHE_LOWMEM
 #define HAVE_NO_VOICE /* no voice files: compile out talk/voice (frees RAM) */
 #define HAVE_NO_SOFTLOCK /* keymap has no key-lock action: hide its settings */

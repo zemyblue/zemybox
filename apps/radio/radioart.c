@@ -104,6 +104,10 @@ static int load_radioart_image(struct radioart *ra, const char* preset_name,
 }
 int radio_get_art_hid(struct dim *requested_dim)
 {
+#ifdef HAVE_STATIC_ALBUMART
+    (void)requested_dim;
+    return -1;  /* no radio art: see HAVE_STATIC_ALBUMART */
+#endif
     int preset = radio_current_preset();
     int free_idx = -1;
     const char* preset_name;
@@ -200,6 +204,11 @@ static struct buflib_callbacks radioart_ops = {
 
 void radioart_init(bool entering_screen)
 {
+#ifdef HAVE_STATIC_ALBUMART
+    /* would take the whole heap as its art buffer */
+    if (entering_screen)
+        return;
+#endif
     if (entering_screen)
     {
         /* grab control over buffering */

@@ -36,10 +36,12 @@ static const struct button_mapping wps[] = {
     { ACTION_WPS_STOPSEEK, BUTTON_RIGHT|BUTTON_REL,
                            BUTTON_RIGHT|BUTTON_REPEAT },
     { ACTION_WPS_VOLUP, BUTTON_UP|BUTTON_REL, BUTTON_UP },
-    { ACTION_WPS_STOP, BUTTON_UP|BUTTON_REPEAT, BUTTON_UP },
+    /* holding Up (M) leaves to the file list; a tap raises the volume */
+    { ACTION_WPS_BROWSE, BUTTON_UP|BUTTON_REPEAT, BUTTON_NONE },
     { ACTION_WPS_VOLDOWN, BUTTON_DOWN, BUTTON_NONE },
     { ACTION_WPS_VOLDOWN, BUTTON_DOWN|BUTTON_REPEAT, BUTTON_NONE },
-    { ACTION_WPS_MENU, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
+    /* Up+Left leaves to the file list (there Up+Left again: main menu) */
+    { ACTION_WPS_BROWSE, BUTTON_UP|BUTTON_LEFT, BUTTON_NONE },
     LAST_ITEM_IN_LIST
 };
 /* Option values: Up/Down change it. */

@@ -130,8 +130,37 @@ rm -f "$C/.rockbox/rockbox.yp3"   # the firmware goes to flash, not the card
 tar -xf rockbox-full.tar -C "$C" --skip-old-files --exclude='*.rock' --exclude='*.ovl' \
     .rockbox/rocks
 cp -r "$A/themes/.rockbox/." "$C/.rockbox/"
+# this build's own themes (CoverFull128, the default)
+cp -r "$SRC/tools/yp3/themes/.rockbox/." "$C/.rockbox/"
+# themes this build leaves out (tools/yp3/themes-drop.txt)
+for t in $(grep -v '^#' "$SRC/tools/yp3/themes-drop.txt" 2>/dev/null); do
+    rm -rf "$C/.rockbox/themes/$t.cfg" "$C/.rockbox/wps/$t" \
+           "$C/.rockbox/wps/$t.wps" "$C/.rockbox/wps/$t.sbs" "$C/.rockbox/wps/$t.fms"
+done
+# each theme's picture for the theme browser (apps/filetree.c theme_preview),
+# shot in the simulator by the tools repo's scripts/theme_previews.sh
+if [ -d "$SRC/wps/previews" ]; then
+    for p in "$SRC/wps/previews/"*.bmp; do
+        n=$(basename "$p" .bmp)
+        if [ -f "$C/.rockbox/themes/$n.cfg" ]; then cp "$p" "$C/.rockbox/themes/"; fi
+    done
+fi
+# a built-in language with its own font (Korean): every theme keeps that UI
+# font, so menus stay readable whichever theme is chosen
+if [ -n "$BUILTIN_LANG_FONT" ]; then
+    sed -i "s#^font: .*#font: /.rockbox/fonts/$BUILTIN_LANG_FONT.fnt#" "$C"/.rockbox/themes/*.cfg
+fi
 cp "$A/rockgpt-C2-3k.llm" "$C/.rockbox/rocks/apps/rockgpt.llm"
 cp "$A/draft-D0kd.llm" "$C/.rockbox/rocks/apps/rockgpt-draft.llm"
+# card files this build leaves out (tools/yp3/card-drop.txt)
+for p in $(grep -v '^#' "$SRC/tools/yp3/card-drop.txt" 2>/dev/null); do
+    case $p in
+    *\*) rm -rf "$C/.rockbox/"$p ;;
+    fonts/*) rm -f "$C/.rockbox/$p" ;;
+    *)  d="$C/.rockbox/$(dirname "$p")"; n=$(basename "$p")
+        rm -rf "$d/$n.rock" "$d/$n.ovl" "$d/$n" "$d/$n".* "$d/$n"-*.llm ;;
+    esac
+done
 echo "module ID $(sed 's/.*= //; s/;//' module_build_id.lds); card tree $(du -sh "$C/.rockbox" | cut -f1)," \
      "$(find "$C/.rockbox/rocks" -name '*.rock' | wc -l) plugins," \
      "$(ls "$C/.rockbox/themes" | wc -l) themes"

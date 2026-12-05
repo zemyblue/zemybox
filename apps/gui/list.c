@@ -121,6 +121,9 @@ void list_init_item_height(struct gui_synclist *list, enum screen_type screen)
         list->line_height[screen] = MAX(lcd_get_dpi()*4/12, line_height);
     else
         list->line_height[screen] = line_height + global_settings.list_line_padding;
+#elif defined(LIST_LINE_PADDING)
+    /* fixed room above and below the text, centred by put_line() */
+    list->line_height[screen] = line_height + LIST_LINE_PADDING;
 #else
     list->line_height[screen] = line_height;
 #endif

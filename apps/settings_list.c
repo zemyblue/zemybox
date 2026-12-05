@@ -337,7 +337,11 @@ static const int backlight_fade[] = {0,100,200,300,500,1000,2000,3000,5000,10000
 static const char graphic_numeric[] = "graphic,numeric";
 
 /* Default theme settings */
+#ifdef YP3_SL6801
+#define DEFAULT_WPSNAME  "CoverFull128"   /* tools/yp3/themes */
+#else
 #define DEFAULT_WPSNAME  "cabbiev2"
+#endif
 #define DEFAULT_SBSNAME  "-"
 #define DEFAULT_FMS_NAME "cabbiev2"
 
@@ -1668,7 +1672,13 @@ const struct settings_list settings[] = {
     SYSTEM_STATUS_TEXT_SETTING(0, browse_last_folder, "last folder", "/", NULL, NULL),
     OFFON_SETTING(0, keep_directory, LANG_KEEP_DIRECTORY, false, "keep directory", NULL),
 
+#ifdef YP3_SL6801
+    /* music build: folders and music only (covers sit in the tags or as .bmp
+     * beside the tracks, and stay out of the list) */
+    CHOICE_SETTING(0, dirfilter, LANG_FILTER, SHOW_MUSIC, "show files",
+#else
     CHOICE_SETTING(0, dirfilter, LANG_FILTER, SHOW_SUPPORTED, "show files",
+#endif
                    "all,supported,music,playlists", NULL, 4, ID2P(LANG_ALL),
                    ID2P(LANG_FILTER_SUPPORTED), ID2P(LANG_FILTER_MUSIC),
                    ID2P(LANG_PLAYLISTS)),
@@ -2131,7 +2141,12 @@ const struct settings_list settings[] = {
                    NULL, 3,
                    ID2P(LANG_OFF), ID2P(LANG_ON), ID2P(LANG_QUICK_IGNORE_DIRACHE)),
 #endif
-    OFFON_SETTING(F_BANFROMQS, tagcache_autoupdate, LANG_TAGCACHE_AUTOUPDATE, false,
+    OFFON_SETTING(F_BANFROMQS, tagcache_autoupdate, LANG_TAGCACHE_AUTOUPDATE,
+#ifdef YP3_SL6801
+                  true, /* the database follows the card from the first boot */
+#else
+                  false,
+#endif
                   "tagcache_autoupdate", NULL),
 #endif
     CHOICE_SETTING(F_TEMPVAR, default_codepage, LANG_DEFAULT_CODEPAGE, 14,

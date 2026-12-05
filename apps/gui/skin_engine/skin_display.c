@@ -687,7 +687,7 @@ void draw_album_art(struct gui_wps *gwps, int handle_id, bool clear)
         return;
 
     struct bitmap *bmp;
-    if (bufgetdata(handle_id, 0, (void *)&bmp) <= 0)
+    if (playback_aa_bitmap(handle_id, &bmp) <= 0)
         return;
 
     short x = aa->x;

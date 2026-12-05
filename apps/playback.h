@@ -41,6 +41,12 @@
  **/
 int playback_current_aa_hid(int slot);
 
+/* The bitmap behind a handle from playback_current_aa_hid(); > 0 if any */
+int playback_aa_bitmap(int hid, struct bitmap **bmp);
+#ifdef HAVE_STATIC_ALBUMART
+fb_data *playback_static_aa_buffer(size_t *size);
+#endif
+
 /*
  * Hands out an albumart slot for buffering albumart using the size
  * int the passed dim struct, it copies the data of dim in order to

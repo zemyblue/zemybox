@@ -24,6 +24,7 @@
 #include "version.h"
 #include "kernel.h"
 #include "panic.h"
+#include "string-extra.h"
 #include "core_alloc.h"
 #include "sound.h"
 #include "pcm_sink.h"
@@ -2324,10 +2325,101 @@ static int load_album_art_from_path(char *path, struct bufopen_bitmap_data *user
     return hid;
 }
 
+#ifdef HAVE_STATIC_ALBUMART
+/* Album art without the buffering layer: the skin asks for the current
+ * track's art (UI thread), which is read once per track into one static
+ * native bitmap. STATIC_AA_HID stands for it where the skin expects a
+ * buffering handle (playback_aa_bitmap() resolves it). */
+#define STATIC_AA_HID 0x7ff0
+static fb_data static_aa_data[STATIC_ALBUMART_MAX_PIXELS];
+static struct bitmap static_aa_bmp;
+static char static_aa_track[MAX_PATH];   /* track the art was looked up for */
+static struct dim static_aa_dim;
+static bool static_aa_ok;
+
+static int static_albumart_hid(int slot)
+{
+    if ((unsigned)slot >= MAX_MULTIPLE_AA || !albumart_slots[slot].used ||
+        global_settings.album_art == AA_OFF)
+        return ERR_HANDLE_NOT_FOUND;
+
+    struct mp3entry *id3 = audio_current_track();
+    if (!id3 || !id3->path[0])
+        return ERR_HANDLE_NOT_FOUND;
+
+    struct dim *dim = &albumart_slots[slot].dim;
+    if (strcmp(id3->path, static_aa_track) ||
+        dim->width != static_aa_dim.width || dim->height != static_aa_dim.height)
+    {
+        char path[MAX_PATH];
+        strmemccpy(static_aa_track, id3->path, sizeof(static_aa_track));
+        static_aa_dim = *dim;
+        static_aa_ok = false;
+        static_aa_bmp.width = dim->width;
+        static_aa_bmp.height = dim->height;
+        static_aa_bmp.data = (unsigned char *)static_aa_data;
+        /* first a BMP in the track's ID3 tag (no unsynchronisation) */
+        if (id3->has_embedded_albumart && id3->albumart.type == AA_TYPE_BMP)
+        {
+            int fd = open(id3->path, O_RDONLY);
+            if (fd >= 0)
+            {
+                if (lseek(fd, id3->albumart.pos, SEEK_SET) == id3->albumart.pos)
+                    static_aa_ok = read_bmp_fd(fd, &static_aa_bmp,
+                                    sizeof(static_aa_data), FORMAT_NATIVE, NULL) > 0;
+                close(fd);
+            }
+        }
+        if (!static_aa_ok && find_albumart(id3, path, sizeof(path), dim))
+        {
+            static_aa_bmp.width = dim->width;
+            static_aa_bmp.height = dim->height;
+            static_aa_bmp.data = (unsigned char *)static_aa_data;
+            /* no FORMAT_RESIZE: a file larger than the buffer is refused */
+            int rc = read_bmp_file(path, &static_aa_bmp, sizeof(static_aa_data),
+                                   FORMAT_NATIVE, NULL);
+            static_aa_ok = rc > 0;
+        }
+    }
+    return static_aa_ok ? STATIC_AA_HID : ERR_HANDLE_NOT_FOUND;
+}
+#endif /* HAVE_STATIC_ALBUMART */
+
+#ifdef HAVE_STATIC_ALBUMART
+/* Lend the album art bitmap's memory to the UI (the theme preview); the art
+ * is read again when it is next drawn */
+fb_data *playback_static_aa_buffer(size_t *size)
+{
+    static_aa_ok = false;
+    static_aa_track[0] = '\0';
+    *size = sizeof(static_aa_data);
+    return static_aa_data;
+}
+#endif
+
+/* The bitmap behind an album art handle from playback_current_aa_hid() */
+int playback_aa_bitmap(int hid, struct bitmap **bmp)
+{
+#ifdef HAVE_STATIC_ALBUMART
+    if (hid == STATIC_AA_HID)
+    {
+        if (!static_aa_ok)
+            return 0;
+        *bmp = &static_aa_bmp;
+        return sizeof(static_aa_bmp);
+    }
+#endif
+    return bufgetdata(hid, 0, (void **)bmp);
+}
+
 /* Load any album art for the file - returns false if the buffer is full */
 static int audio_load_albumart(struct track_info *infop,
                                 struct mp3entry *track_id3, bool is_current_track)
 {
+#ifdef HAVE_STATIC_ALBUMART
+    (void)infop; (void)track_id3; (void)is_current_track;
+    return 0;   /* the skin loads it, static_albumart_hid() */
+#endif
     FOREACH_ALBUMART(i)
     {
         struct bufopen_bitmap_data user_data;
@@ -4658,6 +4750,9 @@ void audio_flush_and_reload_tracks(void)
 /* Return which album art handle is current for the user in the given slot */
 int playback_current_aa_hid(int slot)
 {
+#ifdef HAVE_STATIC_ALBUMART
+    return static_albumart_hid(slot);
+#endif
     if ((unsigned)slot < MAX_MULTIPLE_AA)
     {
         struct track_info user_cur;

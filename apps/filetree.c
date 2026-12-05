@@ -21,6 +21,7 @@
 #include <file.h>
 #include <dir.h>
 #include <string.h>
+#include "string-extra.h"
 #include <kernel.h>
 #include <lcd.h>
 #include <debug.h>
@@ -41,6 +42,11 @@
 #include "splash.h"
 #include "cuesheet.h"
 #include "filetree.h"
+#ifdef HAVE_STATIC_ALBUMART
+#include "playback.h"
+#include "action.h"
+#include "bmp.h"
+#endif
 #include "misc.h"
 #include "strnatcmp.h"
 #include "keyboard.h"
@@ -571,6 +577,54 @@ int ft_assemble_path(char *buf, size_t bufsz, const char* currdir, const char* f
     return (int)len;
 }
 
+#ifdef HAVE_STATIC_ALBUMART
+/* A theme's picture before it is loaded: <theme>.bmp beside <theme>.cfg (a
+ * shot of its playback screen, at most 114x114 pixels' worth), drawn in the
+ * album art's memory. Select loads the theme, Back keeps the old one. A
+ * theme without a picture loads at once. */
+static bool theme_preview(const char *cfg)
+{
+    char path[MAX_PATH];
+    strmemccpy(path, cfg, sizeof(path));
+    char *dot = strrchr(path, '.');
+    if (!dot || strcasecmp(dot, ".cfg"))
+        return true;
+    strcpy(dot, ".bmp");
+    if (!file_exists(path))
+        return true;
+
+    size_t size;
+    struct bitmap bm;
+    memset(&bm, 0, sizeof(bm));
+    bm.data = (unsigned char *)playback_static_aa_buffer(&size);
+    if (read_bmp_file(path, &bm, size, FORMAT_NATIVE, NULL) <= 0)
+        return true;
+
+    *dot = '\0';
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    int fh = font_get(FONT_UI)->height;
+    int top = fh + 2 + (LCD_HEIGHT - fh - 2 - bm.height) / 2;
+
+    lcd_set_viewport(NULL);
+    lcd_setfont(FONT_UI);
+    lcd_clear_display();
+    int w;
+    lcd_getstringsize(name, &w, NULL);
+    lcd_putsxy((LCD_WIDTH - w) / 2, 1, name);
+    lcd_bitmap((fb_data *)bm.data, (LCD_WIDTH - bm.width) / 2, top,
+               bm.width, bm.height);
+    lcd_update();
+
+    int action;
+    do
+        action = get_action(CONTEXT_STD, TIMEOUT_BLOCK);
+    while (action != ACTION_STD_OK && action != ACTION_STD_CANCEL);
+    action_wait_for_release();
+    return action == ACTION_STD_OK;
+}
+#endif
+
 int ft_enter(struct tree_context* c)
 {
     int rc = GO_TO_PREVIOUS;
@@ -685,6 +739,10 @@ int ft_enter(struct tree_context* c)
                 break;
 #endif
             case FILE_ATTR_CFG:
+#ifdef HAVE_STATIC_ALBUMART
+                if (!theme_preview(buf))
+                    break;
+#endif
                 splash(0, ID2P(LANG_WAIT));
                 if (!settings_load_config(buf,true))
                     break;

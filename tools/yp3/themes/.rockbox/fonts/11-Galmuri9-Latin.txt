@@ -1,0 +1,3 @@
+11-Galmuri9-Latin.fnt: the ASCII range (0x20-0x7e) of Galmuri9 by Lee Minseo
+(https://galmuri.quiple.dev), SIL Open Font License 1.1, converted with
+tools/convbdf -f -l 126 -a -1! (ascent 11 -> 10) for CoverFull128's times.

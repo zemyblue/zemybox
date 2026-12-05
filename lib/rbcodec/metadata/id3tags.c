@@ -311,7 +311,7 @@ static int parsealbumart( struct mp3entry* entry, char* tag, int bufferpos )
     char *start = tag;
     /* skip text encoding */
     tag += 1;
-    static const char *img_options[] = {"jpeg", "jpg", "png", NULL};
+    static const char *img_options[] = {"jpeg", "jpg", "png", "bmp", NULL};
 
     if (memcmp(tag, "image/", 6) == 0)
     {
@@ -336,6 +336,11 @@ static int parsealbumart( struct mp3entry* entry, char* tag, int bufferpos )
             entry->albumart.type = AA_TYPE_PNG;
             tag += 4;
         }
+        else if (tg_op == 3) /*bmp*/
+        {
+            entry->albumart.type = AA_TYPE_BMP;
+            tag += 4;
+        }
     }
     else
     {
@@ -347,6 +352,12 @@ static int parsealbumart( struct mp3entry* entry, char* tag, int bufferpos )
         tag += 3;
     }
 
+#ifndef HAVE_JPEG
+    /* No decoder for these here: leave them, so that a BMP picture later in
+     * the tag (a small copy for this player) is the one found */
+    if (entry->albumart.type == AA_TYPE_JPG || entry->albumart.type == AA_TYPE_PNG)
+        entry->albumart.type = AA_TYPE_UNKNOWN;
+#endif
     if (entry->albumart.type != AA_TYPE_UNKNOWN)
     {
         /* skip picture type */

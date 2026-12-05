@@ -864,6 +864,10 @@ long gui_wps_show(void)
             break;
 
             case ACTION_WPS_BROWSE:
+#ifdef YP3_SL6801
+                /* left by holding M: the list must not take the held key */
+                action_wait_for_release();
+#endif
                 gwps_leave_wps(true);
                 return GO_TO_PREVIOUS_BROWSER;
                 break;
@@ -875,10 +879,28 @@ long gui_wps_show(void)
 
             case ACTION_WPS_VOLUP: /* fall through */
             case ACTION_WPS_VOLDOWN:
+#ifdef YP3_SL6801
+            {
+                /* A held key speeds up: 1 step, then 2 after ~5 repeats, then
+                 * 4 (keymap-yp3.c repeats VOLUP/VOLDOWN while held) */
+                static long last_tick;
+                static int run, last_button;
+                if (button == last_button &&
+                    TIME_BEFORE(current_tick, last_tick + HZ/3))
+                    run++;
+                else
+                    run = 0;
+                last_tick = current_tick;
+                last_button = button;
+                int steps = run < 5 ? 1 : (run < 12 ? 2 : 4);
+                adjust_volume(button == ACTION_WPS_VOLUP ? steps : -steps);
+            }
+#else
                 if (button == ACTION_WPS_VOLUP)
                     adjust_volume(1);
                 else
                     adjust_volume(-1);
+#endif
 
                 setvol();
                 FOR_NB_SCREENS(i)

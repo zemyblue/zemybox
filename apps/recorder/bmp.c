@@ -517,6 +517,8 @@ int read_bmp_fd(int fd,
     int ret, hdr_size;
     bool return_size = format & FORMAT_RETURN_SIZE;
     bool read_alpha = format & FORMAT_TRANSPARENT;
+    /* the bitmap may start inside a file (a BMP in an mp3's ID3 tag) */
+    off_t base = lseek(fd, 0, SEEK_CUR);
     enum color_order order = BGRA;
 
     unsigned char *bitmap = bm->data;
@@ -680,7 +682,7 @@ int read_bmp_fd(int fd,
         if (numcolors == 0)
             numcolors = BIT_N(depth);
         /* forward to the color table */
-        lseek(fd, 14+hdr_size, SEEK_SET);
+        lseek(fd, base + 14+hdr_size, SEEK_SET);
     } else {
         numcolors = 0;
         if (compression == 3) {
@@ -758,7 +760,7 @@ int read_bmp_fd(int fd,
 #endif
 
     /* Search to the beginning of the image data */
-    lseek(fd, (off_t)letoh32(bmph.off_bits), SEEK_SET);
+    lseek(fd, base + (off_t)letoh32(bmph.off_bits), SEEK_SET);
 
     memset(bitmap, 0, totalsize);
 

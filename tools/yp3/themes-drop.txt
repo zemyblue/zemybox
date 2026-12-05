@@ -1,0 +1,9 @@
+# Themes left off the card in this (music) build, one name per line: their
+# themes/<name>.cfg, wps/<name>.{wps,sbs,fms} and wps/<name>/ go
+Ekaran128
+GkTxTg
+Lavenia
+Medieval128
+peakgreen
+smooth2
+Zyp128

@@ -7,7 +7,9 @@
 #define AUDIOHW_CAPS (LIN_GAIN_CAP | MIC_GAIN_CAP)
 /* Gain code 0 (audiohw-yp3.c) with the PCM at -8 dB at
  * most. Default -24 dB: the loudness of the earlier -6 dB at code 24. */
-AUDIOHW_SETTING(VOLUME, "dB", 1, 5, -790, -80, -240);
+/* 1 dB a step (0.5 dB took 142 presses end to end); a held key speeds up
+ * in apps/gui/wps.c */
+AUDIOHW_SETTING(VOLUME, "dB", 1, 10, -790, -80, -240);
 AUDIOHW_SETTING(LEFT_GAIN,  "dB", 1, 1, 0, 31, 22, (val - 22) * 18)
 AUDIOHW_SETTING(RIGHT_GAIN, "dB", 1, 1, 0, 31, 22, (val - 22) * 18)
 /* Mic path 2 gain code 0..127 (default 0x54 = 84; step size not measured). */
