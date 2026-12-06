@@ -6,4 +6,7 @@ Lavenia
 Medieval128
 peakgreen
 smooth2
+# Ukiyo: its fonts and long skin leave too little heap to make a playback
+# buffer, so it cannot play music
+Ukiyo
 Zyp128

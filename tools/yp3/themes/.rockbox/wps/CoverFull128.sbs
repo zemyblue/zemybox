@@ -7,7 +7,8 @@
 # (%LI: Icon_file_view_menu 29, Icon_Audio 0, Icon_Playback_menu 25,
 # Icon_Submenu_Entered 20, Icon_Recording 21, Icon_Radio_screen 28,
 # Icon_Playlist 2, Icon_Plugin 9, Icon_System_menu 24, and 18 for Bluetooth
-# (root_menu.c); see apps/gui/icon.h). The Bluetooth icon is drawn for this theme.
+# (root_menu.c); see apps/gui/icon.h). The Bluetooth and recording (a microphone)
+# icons are drawn for this theme.
 # Names are short so three Korean letters fit a 42 px cell: database = 음악,
 # resume playback = 재생, playlists = 목록, plugins = 도구, Bluetooth = 연결.
 %Fl(2,11-Galmuri9-Latin.fnt)

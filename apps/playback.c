@@ -1859,7 +1859,10 @@ static void wipe_track_metadata(bool current)
         id3_write(PLAYING_ID3, NULL);
 
     id3_write(NEXTTRACK_ID3, NULL);
-    id3_write(UNBUFFERED_ID3, NULL);
+    /* UNBUFFERED_ID3 lives in the scratch memory, which is not there when
+     * no playback buffer could be made (a skin holding too much heap) */
+    if (audio_scratch_memory)
+        id3_write(UNBUFFERED_ID3, NULL);
 
     id3_mutex_unlock();
 }
