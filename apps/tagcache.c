@@ -221,20 +221,33 @@ static bool seen_scan_complete; /* every search root was walked to the end */
  * compare firmware versions on the same card. */
 #define TC_BUILD_TIMES
 #define TAGCACHE_FILE_TIMES "database_time.txt"
+/* A filter of the filenames in the database, made at the first file the
+ * update scan does not find: a file new to the database read the whole
+ * filename index to say so, then the next lookup started over from its
+ * beginning. Two bits of 64 K per name (10,000 files: ~7 % false hits,
+ * which only search as before). */
+#define TC_FNAME_FILTER
+#define FNAME_FILTER_BYTES 8192
+static int fname_filter_handle;
+static bool fname_filter_tried;
 #define TC_TIMES_MAX_SIZE 16384
 static struct build_times {
     long start, scan_end, commit_end, check_end;
     long tag_ticks[TAG_COUNT];
     unsigned long tag_card;     /* bit per tag sorted on the card */
     unsigned long tag_kept;     /* bit per tag whose file was left as it was */
+    unsigned long tag_merge;    /* bit per tag merged into its old file */
     int idx_depth;      /* fewest master entries a pass held (idx_bigbuf) */
     /* where the scan's time goes; summed ticks (10 ms) over many calls */
     long t_dir;         /* opening folders, reading their entries */
+    long t_ignore;      /*   of which looking for database.ignore */
     long t_add;         /* add_tagcache() in all */
     long t_probe;       /*   is it a music file (extension) */
     long t_find;        /*   is it in the database (filename index) */
     long t_index;       /*   its modification time (master index) */
     int n_known;        /* files found in the database */
+    int n_missed;       /* files searched for and not found */
+    int n_filtered;     /* files the filter said were new, unsearched */
     int files;          /* entries the scan walked */
     int new_entries;    /* entries the commit added */
     int deleted;        /* entries the removed-files step deleted */
@@ -978,7 +991,7 @@ static int times_put(char *buf, int size, const char *what, long ticks)
 
 static void NO_INLINE build_times_write(void)
 {
-    char line[96];
+    char line[128];
     long end = current_tick;
     long scan_end = bt.scan_end ? bt.scan_end : end;
     int fd = open_db_fd(TAGCACHE_FILE_TIMES, O_WRONLY | O_CREAT | O_APPEND);
@@ -1003,10 +1016,13 @@ static void NO_INLINE build_times_write(void)
                   scan_cancelled ? ", stopped" : "");
     write(fd, line, n);
     n = times_put(line, sizeof(line), "  folders", bt.t_dir);
+    n += times_put(line + n, sizeof(line) - n, " (ignore", bt.t_ignore);
+    line[n++] = ')';
     n += times_put(line + n, sizeof(line) - n, ", type", bt.t_probe);
     n += times_put(line + n, sizeof(line) - n, ", lookup", bt.t_find);
     n += times_put(line + n, sizeof(line) - n, ", mtime", bt.t_index);
-    n += snprintf(line + n, sizeof(line) - n, " (known %d)\n", bt.n_known);
+    n += snprintf(line + n, sizeof(line) - n, " (known %d, new %d+%d)\n",
+                  bt.n_known, bt.n_missed, bt.n_filtered);
     write(fd, line, n);
     n = times_put(line, sizeof(line), "  new/changed",
                   bt.t_add - bt.t_probe - bt.t_find - bt.t_index);
@@ -1030,8 +1046,9 @@ static void NO_INLINE build_times_write(void)
                 continue;
             n = snprintf(line, sizeof(line), "  %s", tags_str[i]);
             n += times_put(line + n, sizeof(line) - n, "", bt.tag_ticks[i]);
-            n += snprintf(line + n, sizeof(line) - n, "%s%s\n",
+            n += snprintf(line + n, sizeof(line) - n, "%s%s%s\n",
                           (bt.tag_card & (1UL << i)) ? " card" : "",
+                          (bt.tag_merge & (1UL << i)) ? " merge" : "",
                           (bt.tag_kept & (1UL << i)) ? " kept" : "");
             write(fd, line, n);
         }
@@ -1116,11 +1133,81 @@ static long find_entry_ram(const char *filename)
 }
 #endif /* defined (HAVE_TC_RAMCACHE) && defined (HAVE_DIRCACHE) */
 
+#ifdef TC_FNAME_FILTER
+static unsigned long fname_hash(const char *str)
+{
+    unsigned long h = 2166136261UL;     /* FNV-1a */
+    while (*str)
+    {
+        h ^= (unsigned char)*str++;
+        h *= 16777619UL;
+    }
+    return h;
+}
+
+static bool fname_filter_has(const char *str)
+{
+    const unsigned char *bits = core_get_data(fname_filter_handle);
+    unsigned long h = fname_hash(str);
+    unsigned int a = h & 0xffff, b = (h >> 16) & 0xffff;
+    return (bits[a >> 3] & (1 << (a & 7))) && (bits[b >> 3] & (1 << (b & 7)));
+}
+
+static void fname_filter_free(void)
+{
+    if (fname_filter_handle > 0)
+        fname_filter_handle = core_free(fname_filter_handle);
+    fname_filter_handle = 0;
+    fname_filter_tried = false;
+}
+
+/* One pass over the filename index: buf is the caller's string buffer. */
+static void fname_filter_build(int fd, char *buf, long bufsz)
+{
+    struct tagfile_entry tfe;
+
+    fname_filter_tried = true;
+    fname_filter_handle = core_alloc_ex(FNAME_FILTER_BYTES, &buflib_ops_locked);
+    if (fname_filter_handle <= 0)
+    {
+        fname_filter_handle = 0;
+        return;
+    }
+    unsigned char *bits = core_get_data(fname_filter_handle);
+    memset(bits, 0, FNAME_FILTER_BYTES);
+    lseek(fd, sizeof(struct tagcache_header), SEEK_SET);
+    while (read_tagfile_entry(fd, &tfe) == sizeof(struct tagfile_entry))
+    {
+        if (tfe.tag_length <= 0 || tfe.tag_length >= bufsz
+            || read(fd, buf, tfe.tag_length) != tfe.tag_length)
+        {
+            /* unreadable: no filter, search every file as before */
+            fname_filter_handle = core_free(fname_filter_handle);
+            fname_filter_handle = 0;
+            return;
+        }
+        buf[tfe.tag_length - 1] = '\0';
+        if (buf[0] == '\0')
+            continue;   /* a removed file's name */
+        unsigned long h = fname_hash(buf);
+        unsigned int a = h & 0xffff, b = (h >> 16) & 0xffff;
+        bits[a >> 3] |= 1 << (a & 7);
+        bits[b >> 3] |= 1 << (b & 7);
+        do_timed_yield();
+    }
+}
+#endif
+
+/* where the last lookup on filenametag_fd stopped; -1 = from the top.
+ * Reset whenever filenametag_fd is opened: a place in an older file can
+ * be in the middle of an entry of the new one. */
+static long find_last_pos = -1;
+
 static long find_entry_disk(const char *filename_raw, bool localfd)
 {
     struct tagfile_entry tfe;
     struct tagcache_header tch;
-    static long last_pos = -1;
+    long last_pos = (localfd || filenametag_fd < 0) ? -1 : find_last_pos;
     long pos_history[POS_HISTORY_COUNT];
     unsigned int pos_history_idx = 0;
     unsigned int i;
@@ -1148,10 +1235,25 @@ static long find_entry_disk(const char *filename_raw, bool localfd)
     fd = filenametag_fd;
     if (fd < 0 || localfd)
     {
-        last_pos = -1;
         if ( (fd = open_tag_fd(&tch, tag_filename, false)) < 0)
             return -1;
     }
+
+#ifdef TC_FNAME_FILTER
+    /* the update scan's descriptor: the filter of its names applies */
+    bool scan_fd = !localfd && fd == filenametag_fd;
+    if (scan_fd && fname_filter_handle > 0 && !fname_filter_has(filename))
+    {
+#ifdef TC_BUILD_TIMES
+        bt.n_filtered++;
+#endif
+        return -4;      /* surely not in it */
+    }
+    /* where this search began: a file that is not found leaves it there
+     * for the next one, and the search from the top stops at it */
+    long start_pos = last_pos;
+    bool wrapped = false;
+#endif
 
     check_again:
 
@@ -1166,6 +1268,10 @@ static long find_entry_disk(const char *filename_raw, bool localfd)
     {
         while (true)
         {
+#ifdef TC_FNAME_FILTER
+            if (wrapped && pos >= start_pos)
+                break;  /* the rest was searched first */
+#endif
             for (i = pos_history_idx-1; i < pos_history_idx; i--)
                 pos_history[i+1] = pos_history[i];
             pos_history[0] = pos;
@@ -1187,7 +1293,8 @@ static long find_entry_disk(const char *filename_raw, bool localfd)
                         close(fd);
                         if (!localfd)
                             filenametag_fd = -1;
-                        last_pos = -1;
+                        if (!localfd)
+                            find_last_pos = -1;
                         return -3;
                     }
                     if (!strncmp(filename, buf, tag_length))
@@ -1214,14 +1321,30 @@ static long find_entry_disk(const char *filename_raw, bool localfd)
         {
             last_pos = -1;
             logf("seek again");
+#ifdef TC_FNAME_FILTER
+            wrapped = scan_fd;
+#endif
             goto check_again;
         }
 
         idx = -4;
+#ifdef TC_FNAME_FILTER
+        if (scan_fd)
+        {
+#ifdef TC_BUILD_TIMES
+            bt.n_missed++;
+#endif
+            last_pos = start_pos;
+            if (!fname_filter_tried)
+                fname_filter_build(fd, buf, bufsz);
+        }
+#endif
     }
 
     if (fd != filenametag_fd || localfd)
         close(fd);
+    else
+        find_last_pos = last_pos;
 
     return idx;
 }
@@ -3350,6 +3473,92 @@ static bool ext_merge2(int a, int b, int out, char *buf)
 }
 
 #ifdef TC_SEEN_BITMAP
+/* Writes rec to the index file as step 3 of build_index_ext() does: a
+ * unique tag once (case aside), newseek[ref] = where its string is. */
+static bool ext_emit(int fd, const struct ext_rec *rec, bool unique,
+                     char *prev, bool *have_prev, int32_t *prevseek,
+                     int32_t *newseek, long nref, struct tagcache_header *tch)
+{
+    const char *str = (const char *)(rec + 1);
+
+    if (rec->ref < 0 || rec->ref >= nref)
+        return false;
+    /* as tempbuf_insert(): a unique tag once, case aside */
+    if (!(unique && *have_prev && strcasecmp(str, prev) == 0))
+    {
+        struct tagfile_entry fe;
+        int length = rec->len;
+
+        *prevseek = lseek(fd, 0, SEEK_CUR);
+        fe.tag_length = length;
+        fe.idx_id = unique ? -1 : rec->ref;
+        if ((fe.tag_length + sizeof(struct tagfile_entry))
+            % TAGFILE_ENTRY_CHUNK_LENGTH)
+        {
+            fe.tag_length += TAGFILE_ENTRY_CHUNK_LENGTH -
+                ((fe.tag_length + sizeof(struct tagfile_entry))
+                 % TAGFILE_ENTRY_CHUNK_LENGTH);
+        }
+        if (write_tagfile_entry(fd, &fe) != sizeof(fe)
+            || write(fd, str, length) != length)
+            return false;
+        if (fe.tag_length - length > 0)
+            write(fd, "XXXXXXXX", fe.tag_length - length);
+        tch->entry_count++;
+        memcpy(prev, str, rec->len);   /* len <= TAGCACHE_BUFSZ, ends in NUL */
+        *have_prev = true;
+    }
+    if (newseek[rec->ref] >= 0)
+        return false;   /* two strings for one entry */
+    newseek[rec->ref] = *prevseek;
+    return true;
+}
+
+/* The next string of the old index file, in file order, as a record:
+ * a unique tag's ref is its ordinal (oldseek[] gets its place), any
+ * other tag's the master entry it belongs to. Skips deleted strings.
+ * False at the end (*left entries read) or on a damaged file (*bad). */
+static bool ext_old_rec(int fd, struct ext_rec *rec, bool unique,
+                        int32_t *oldseek, long *nold, long nmaster,
+                        long *left, bool *bad)
+{
+    while (*left > 0)
+    {
+        struct tagfile_entry entry;
+        char *str = (char *)(rec + 1);
+        int loc = lseek(fd, 0, SEEK_CUR);
+
+        (*left)--;
+        switch (read_tagfile_entry_and_tag(fd, &entry, str, TAGCACHE_BUFSZ))
+        {
+            case e_SUCCESS_LEN_ZERO:
+                continue;
+            case e_SUCCESS:
+                break;
+            default:
+                *bad = true;
+                return false;
+        }
+        if (unique)
+        {
+            oldseek[*nold] = loc;
+            rec->ref = (*nold)++;
+        }
+        else
+        {
+            rec->ref = entry.idx_id;
+            if (rec->ref < 0 || rec->ref >= nmaster)
+            {
+                *bad = true;
+                return false;
+            }
+        }
+        rec->len = strlen(str) + 1;
+        return true;
+    }
+    return false;
+}
+
 /* The free end of tempbuf as an index_entry buffer for the master index
  * passes. With IDX_BUF_DEPTH (16) entries a pass read, sought back and
  * wrote 1.5 KB at a time: each sorted tag took 1.7 s to rewrite the
@@ -3384,6 +3593,10 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
     long i;
     int fd = -1, masterfd = -1, run_lo, run_hi;
     int masterfd_pos;
+    long newbase;               /* ref of the first new entry */
+    bool merge = false;
+    long old_count = 0;         /* entries of the old index file */
+    int out_run = -1;           /* merge: the new index file, renamed last */
 
     logf("Building index on the card: %d", index_type);
 
@@ -3404,6 +3617,16 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
     else if (!unique)
         nold = nmaster;
 
+#ifdef TC_SEEN_BITMAP
+    /* An update: the old file is in order already. Only the new strings
+     * are sorted, then merged with it while it is read (step 3). Sorting
+     * all of it again in runs took 6-9 s for the titles of 923 songs on
+     * the player, for one new song (2026-12-17). */
+    merge = fd >= 0 && nmaster > 0 && h->entry_count > 0;
+#endif
+    if (fd >= 0)
+        old_count = tch.entry_count;
+
     fill.base = tempbuf + ALIGN_UP((unique && fd >= 0 ? tch.entry_count : 0)
                                    * sizeof(int32_t), sizeof(long));
     fill.size = tempbuf_size - (fill.base - tempbuf);
@@ -3418,7 +3641,7 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         return 0;
     }
 
-    if (fd >= 0)
+    if (fd >= 0 && !merge)
     {
         for (i = 0; i < tch.entry_count && !USR_CANCEL; i++)
         {
@@ -3462,6 +3685,8 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         }
     }
 
+    /* above the old ordinals: in a merge they are counted in step 3 */
+    newbase = (merge && unique) ? old_count : nold;
     lseek(tmpfd, sizeof(struct tagcache_header), SEEK_SET);
     for (i = 0; i < h->entry_count && !USR_CANCEL; i++)
     {
@@ -3481,7 +3706,7 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
             break;
         }
         str_setlen(build_idx_buf, entry.tag_length[index_type]);
-        if (!ext_add(&fill, nold + i, build_idx_buf))
+        if (!ext_add(&fill, newbase + i, build_idx_buf))
         {
             if (fd >= 0)
                 close(fd);
@@ -3530,13 +3755,16 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         return error ? -2 : -1;
     }
 
-    /* 3. the index file from the last run; newseek[ref] = its place */
-    long nref = nold + h->entry_count;
+    /* 3. the index file from the last run (merged with the old file in
+     * an update); newseek[ref] = its place */
+    long nref = newbase + h->entry_count;
     int32_t *newseek = (int32_t *)fill.base;
     char *prev = (char *)(newseek + nref);
     struct ext_rec *rec = (struct ext_rec *)ALIGN_UP((uintptr_t)
                           (prev + TAGCACHE_BUFSZ), sizeof(long));
-    if ((char *)(rec + 1) + TAGCACHE_BUFSZ > tempbuf + tempbuf_size)
+    struct ext_rec *rec2 = (struct ext_rec *)ALIGN_UP((uintptr_t)
+                          ((char *)(rec + 1) + TAGCACHE_BUFSZ), sizeof(long));
+    if ((char *)(rec2 + 1) + TAGCACHE_BUFSZ > tempbuf + tempbuf_size)
     {
         /* commit_fits() checked this: nothing has been written yet */
         error = true;
@@ -3545,7 +3773,19 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
     for (i = 0; i < nref; i++)
         newseek[i] = -1;
 
-    if (fd < 0)
+    if (merge)
+    {
+        /* written beside the old file, which is read meanwhile */
+        out_run = run_hi;
+        fd = ext_open_run(out_run, O_RDWR | O_CREAT | O_TRUNC);
+        if (fd < 0)
+        {
+            out_run = -1;
+            error = true;
+            goto ext_cleanup;
+        }
+    }
+    else if (fd < 0)
     {
         fd = open_pathfmt(build_idx_buf, build_idx_bufsz,
                           O_RDWR | O_CREAT | O_TRUNC,
@@ -3578,49 +3818,54 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
             error = true;
             goto ext_cleanup;
         }
-        while (runfd >= 0 && ext_read_rec(runfd, rec, &bad))
+        if (merge)
         {
-            const char *str = (const char *)(rec + 1);
-            if (rec->ref < 0 || rec->ref >= nref)
-            {
-                bad = true;
-                break;
-            }
-            /* as tempbuf_insert(): a unique tag once, case aside */
-            if (!(unique && have_prev && strcasecmp(str, prev) == 0))
-            {
-                struct tagfile_entry fe;
-                int length = rec->len;
+            struct tagcache_header otch;
+            int oldfd = open_tag_fd(&otch, index_type, false);
+            long left = old_count;
+            bool ha, hb;
 
-                prevseek = lseek(fd, 0, SEEK_CUR);
-                fe.tag_length = length;
-                fe.idx_id = unique ? -1 : rec->ref;
-                if ((fe.tag_length + sizeof(struct tagfile_entry))
-                    % TAGFILE_ENTRY_CHUNK_LENGTH)
-                {
-                    fe.tag_length += TAGFILE_ENTRY_CHUNK_LENGTH -
-                        ((fe.tag_length + sizeof(struct tagfile_entry))
-                         % TAGFILE_ENTRY_CHUNK_LENGTH);
-                }
-                if (write_tagfile_entry(fd, &fe) != sizeof(fe)
-                    || write(fd, str, length) != length)
+            if (oldfd < 0)
+                bad = true;
+            ha = !bad && ext_old_rec(oldfd, rec, unique, oldseek, &nold,
+                                     nmaster, &left, &bad);
+            hb = !bad && runfd >= 0 && ext_read_rec(runfd, rec2, &bad);
+            /* as ext_merge2(): old strings first among equals, as their
+             * refs are lower */
+            while (!bad && (ha || hb))
+            {
+                bool take_a = ha && (!hb || ext_compare(&rec, &rec2) <= 0);
+                if (!ext_emit(fd, take_a ? rec : rec2, unique, prev,
+                              &have_prev, &prevseek, newseek, nref, &tch))
                 {
                     bad = true;
                     break;
                 }
-                if (fe.tag_length - length > 0)
-                    write(fd, "XXXXXXXX", fe.tag_length - length);
-                tch.entry_count++;
-                memcpy(prev, str, rec->len);   /* len <= TAGCACHE_BUFSZ, ends in NUL */
-                have_prev = true;
+                if (take_a)
+                    ha = ext_old_rec(oldfd, rec, unique, oldseek, &nold,
+                                     nmaster, &left, &bad);
+                else
+                    hb = ext_read_rec(runfd, rec2, &bad);
+                do_timed_yield();
             }
-            if (newseek[rec->ref] >= 0)
+            if (oldfd >= 0)
+                close(oldfd);
+#ifdef TC_BUILD_TIMES
+            bt.tag_merge |= 1UL << index_type;
+#endif
+        }
+        else
+        {
+            while (runfd >= 0 && ext_read_rec(runfd, rec, &bad))
             {
-                bad = true;     /* two strings for one entry */
-                break;
+                if (!ext_emit(fd, rec, unique, prev, &have_prev, &prevseek,
+                              newseek, nref, &tch))
+                {
+                    bad = true;
+                    break;
+                }
+                do_timed_yield();
             }
-            newseek[rec->ref] = prevseek;
-            do_timed_yield();
         }
         if (runfd >= 0)
         {
@@ -3634,7 +3879,7 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         }
     }
 
-    /* 4. the master index entries; prev and rec are free again */
+    /* 4. the master index entries; prev and the records are free again */
     int depth = IDX_BUF_DEPTH;
     struct index_entry *ib = idx_bigbuf(prev, tempbuf + tempbuf_size, &depth);
     if (!ib)
@@ -3747,7 +3992,7 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         }
         for (j = 0; j < n; j++)
         {
-            int32_t seek = newseek[nold + i + j];
+            int32_t seek = newseek[newbase + i + j];
             if (seek < 0)
             {
                 error = true;
@@ -3775,6 +4020,23 @@ ext_cleanup:
         close(fd);
     if (masterfd >= 0)
         close(masterfd);
+    if (out_run >= 0)
+    {
+        /* the merged file takes the old one's place */
+        if (!error)
+        {
+            char from[MAX_PATH], to[MAX_PATH];
+            snprintf(from, sizeof(from), "%s/" TAGCACHE_FILE_RUN,
+                     tc_stat.db_path, out_run);
+            snprintf(to, sizeof(to), "%s/" TAGCACHE_FILE_INDEX,
+                     tc_stat.db_path, index_type);
+            remove(to);
+            if (rename(from, to) < 0)
+                error = true;
+        }
+        if (error)
+            ext_remove_run(out_run);
+    }
     return error ? -2 : 1;
 }
 #endif
@@ -4469,8 +4731,8 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         long front = TAGCACHE_IS_UNIQUE(t)
                    ? (long)ALIGN_UP(kfile * sizeof(int32_t), sizeof(long)) : 0;
         long back = nref * (long)sizeof(int32_t) + TAGCACHE_BUFSZ
-                  + (long)sizeof(long) + (long)sizeof(struct ext_rec)
-                  + TAGCACHE_BUFSZ;
+                  + 2 * ((long)sizeof(long) + (long)sizeof(struct ext_rec)
+                         + TAGCACHE_BUFSZ);
         long ext = front + MAX((long)EXT_WORK_MIN, back);
         long fillsz = (long)tempbuf_size - front;
         long recs = datasize + newlen[t] + nref * (long)(sizeof(void *)
@@ -5305,6 +5567,10 @@ bool tagcache_import_changelog(void)
     write_lock++;
 
     filenametag_fd = open_tag_fd(&tch, tag_filename, false);
+    find_last_pos = -1;
+#ifdef TC_FNAME_FILTER
+    fname_filter_free();
+#endif
 
     fast_readline(clfd, buf, bufsz, (void *)(intptr_t)masterfd,
                   parse_changelog_line);
@@ -5317,6 +5583,9 @@ bool tagcache_import_changelog(void)
         close(filenametag_fd);
         filenametag_fd = -1;
     }
+#ifdef TC_FNAME_FILTER
+    fname_filter_free();
+#endif
 
     write_lock--;
 
@@ -6366,13 +6635,44 @@ static bool check_dir(const char *dirname, int add_files)
     }
 
     /* check for a database.ignore and database.unignore */
-    int ignore, unignore;
+    int ignore = 0, unignore = 0;
 #ifdef TC_BUILD_TIMES
     t0 = current_tick;
 #endif
+#ifdef TAGCACHE_LOWMEM
+    /* Look for them among the folder's names instead of opening each
+     * path: without dircache a file that is not there costs a walk from
+     * the root and a full read of the folder, twice a folder (2.4 s of a
+     * 9 s scan of 960 files on the player, 2026-12-18). Case aside, as
+     * the FAT lookup of file_exists(). */
+    {
+        struct dirent *e;
+        while ((e = readdir(dir)) != NULL)
+        {
+            if (strcasecmp(e->d_name, "database.ignore") == 0)
+                ignore = 1;
+            else if (strcasecmp(e->d_name, "database.unignore") == 0)
+                unignore = 1;
+        }
+        /* back to the first entry: rewinddir() is not built in
+         * (firmware/common/dir.c) and opening it again walks the path
+         * once, which costs less than the two lookups it replaces */
+        closedir(dir);
+        dir = opendir(dirname);
+        if (!dir)
+        {
+#ifdef TC_SEEN_BITMAP
+            seen_incomplete = true;
+#endif
+            return false;
+        }
+    }
+#else
     check_ignore(dirname, &ignore, &unignore);
+#endif
 #ifdef TC_BUILD_TIMES
     bt.t_dir += current_tick - t0;
+    bt.t_ignore += current_tick - t0;
 #endif
 
     /* don't do anything if both ignore and unignore are there */
@@ -6518,6 +6818,10 @@ void do_tagcache_build(const char *path[])
     }
 
     filenametag_fd = open_tag_fd(&header, tag_filename, false);
+    find_last_pos = -1;
+#ifdef TC_FNAME_FILTER
+    fname_filter_free();
+#endif
 #ifdef TC_SEEN_BITMAP
     if (filenametag_fd >= 0 && tc_stat.ready)
     {
@@ -6642,6 +6946,9 @@ void do_tagcache_build(const char *path[])
     if (scan_masterfd >= 0)
         close(scan_masterfd);
     scan_masterfd = -1;
+#endif
+#ifdef TC_FNAME_FILTER
+    fname_filter_free();    /* before the commit takes the free memory */
 #endif
 
 #if !defined(__PCTOOL__) && defined(TAGCACHE_LOWMEM)
