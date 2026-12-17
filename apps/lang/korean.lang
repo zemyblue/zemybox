@@ -17824,3 +17824,71 @@
     yp3: "아니요"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_BUILDING_DATABASE_OF
+  desc: yp3 database build progress against the last scan's count
+  user: core
+  <source>
+    *: none
+    yp3: "Building database... %d / %d (LEFT to return)"
+  </source>
+  <dest>
+    *: none
+    yp3: "데이터베이스 만드는 중... %d / %d (왼쪽: 돌아가기)"
+  </dest>
+  <voice>
+    *: none
+    yp3: "데이터베이스 만드는 중"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_TAGCACHE_CHECK_DELETED
+  desc: yp3 database update: looking for removed files
+  user: core
+  <source>
+    *: none
+    yp3: "Checking removed files"
+  </source>
+  <dest>
+    *: none
+    yp3: "지운 파일 확인 중"
+  </dest>
+  <voice>
+    *: none
+    yp3: "지운 파일 확인 중"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_TAGCACHE_TOO_BIG
+  desc: yp3 database commit ran out of memory
+  user: core
+  <source>
+    *: none
+    yp3: "Not enough memory to save the database: too many files"
+  </source>
+  <dest>
+    *: none
+    yp3: "곡이 너무 많아 데이터베이스를 저장할 메모리가 부족합니다"
+  </dest>
+  <voice>
+    *: none
+    yp3: "데이터베이스를 저장할 메모리가 부족합니다"
+  </voice>
+</phrase>
+<phrase>
+  id: LANG_TAGCACHE_TOO_BIG_KEPT
+  desc: yp3 database commit skipped for lack of memory, old database kept
+  user: core
+  <source>
+    *: none
+    yp3: "New songs not added: not enough memory. The database is kept as it was"
+  </source>
+  <dest>
+    *: none
+    yp3: "메모리가 부족해 새 곡을 추가하지 못했습니다. 기존 목록은 그대로입니다"
+  </dest>
+  <voice>
+    *: none
+    yp3: "메모리가 부족해 새 곡을 추가하지 못했습니다"
+  </voice>
+</phrase>

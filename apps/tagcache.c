@@ -191,6 +191,28 @@ static struct event_queue tagcache_queue SHAREDBSS_ATTR;
 #ifdef TAGCACHE_LOWMEM
 static volatile unsigned int builds_done; /* tagcache_build_now() */
 static volatile bool scan_cancelled;      /* Back in tagcache_build_now() */
+/* What the tagcache thread is doing, for the progress screens. Without it
+ * the Database menu took the last scan's count for a build in progress,
+ * with no build running, and the screen timed out (user, 2026-12-16). */
+enum build_phase { BUILD_IDLE = 0, BUILD_SCAN, BUILD_COMMIT, BUILD_CHECK_DELETED };
+static volatile enum build_phase build_phase;
+static int scan_total_hint;     /* entries the last complete scan walked */
+static volatile int check_total_count;  /* entries the removed-files check reads */
+/* One bit per master index entry, set when the update scan finds its file.
+ * The entries still clear after a complete scan are the removed files:
+ * this replaces a file_exists() per entry, a FAT directory search each. */
+static int seen_handle;
+static unsigned int seen_count;
+static bool seen_incomplete;    /* a folder could not be opened */
+static bool commit_failed;      /* the last commit gave up */
+static bool commit_no_memory;   /* ...because tempbuf was too small */
+static bool no_memory_notice;   /* not saved for lack of memory, not told yet */
+static bool tempbuf_overflow;   /* tempbuf_insert() ran out of room */
+#define TAGCACHE_FILE_COMMITMEM "database_mem.txt"
+static bool seen_scan_complete; /* every search root was walked to the end */
+#define TC_SEEN_BITMAP
+/* walked-entry count of the last complete scan: the progress denominator */
+#define TAGCACHE_FILE_SCANCOUNT "database_scan.txt"
 #endif
 #ifdef TAGCACHE_LOWMEM
 static long tagcache_stack[(DEFAULT_STACK_SIZE + 0x1400)/sizeof(long)];
@@ -832,6 +854,83 @@ static void free_tempbuf(void)
     tempbuf = NULL;
     tempbuf_size = 0;
 }
+
+#ifdef TC_SEEN_BITMAP
+static void seen_free(void)
+{
+    if (seen_handle > 0)
+        seen_handle = core_free(seen_handle);
+    seen_count = 0;
+}
+
+static void seen_alloc(unsigned int count)
+{
+    seen_free();
+    if (count == 0)
+        return;
+    size_t size = (count + 7) / 8;  /* 10,000 files: 1.25 KiB */
+    seen_handle = core_alloc_ex(size, &buflib_ops_locked);
+    if (seen_handle > 0)
+    {
+        memset(core_get_data(seen_handle), 0, size);
+        seen_count = count;
+    }
+}
+
+static void seen_mark(long idx_id)
+{
+    if (seen_handle > 0 && idx_id >= 0 && (unsigned long)idx_id < seen_count)
+    {
+        unsigned char *bits = core_get_data(seen_handle);
+        bits[idx_id >> 3] |= 1 << (idx_id & 7);
+    }
+}
+
+static void scan_hint_load(void)
+{
+    char buf[12];
+    scan_total_hint = 0;
+    int fd = open_db_fd(TAGCACHE_FILE_SCANCOUNT, O_RDONLY);
+    if (fd < 0)
+        return;
+    int n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n > 0)
+    {
+        buf[n] = '\0';
+        scan_total_hint = MAX(0, atoi(buf));
+    }
+}
+
+static void scan_hint_save(int count)
+{
+    char buf[12];
+    int fd = open_db_fd(TAGCACHE_FILE_SCANCOUNT, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0)
+        return;
+    int n = snprintf(buf, sizeof(buf), "%d\n", count);
+    write(fd, buf, n);
+    close(fd);
+    scan_total_hint = count;
+}
+
+static void build_begin(void)
+{
+    scan_hint_load();
+    seen_incomplete = false;
+    commit_failed = false;
+    commit_no_memory = false;
+    seen_scan_complete = false;
+    check_total_count = 0;
+    build_phase = BUILD_SCAN;
+}
+
+static void build_end(void)
+{
+    seen_free();
+    build_phase = BUILD_IDLE;
+}
+#endif /* TC_SEEN_BITMAP */
 
 #if defined(HAVE_TC_RAMCACHE) && defined(HAVE_DIRCACHE)
 /* find the ramcache entry corresponding to the file indicated by
@@ -2326,6 +2425,10 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
     /* Be sure the entry doesn't exist. */
     if (filenametag_fd >= 0 && idx_id < 0)
         idx_id = find_entry_disk(path, false);
+#ifdef TC_SEEN_BITMAP
+    if (idx_id >= 0)
+        seen_mark(idx_id);
+#endif
 
     /* Check if file has been modified. */
     if (idx_id >= 0)
@@ -2500,6 +2603,9 @@ static bool tempbuf_insert(char *str, int id, int idx_id, bool unique)
     {
         logf("temp buf error rem: %ld idx: %ld / %ld",
              tempbuf_left, tempbufidx, commit_entry_count-1);
+#ifdef TC_SEEN_BITMAP
+        tempbuf_overflow = true;
+#endif
         return false;
     }
     if (id >= lookup_buffer_depth)
@@ -2571,7 +2677,12 @@ static int tempbuf_sort(int fd)
         ALIGN_BUFFER(tempbuf_pos, tempbuf_left, alignof(struct tempbuf_id_list));
         tempbuf_left -= sizeof(struct tempbuf_id_list);
         if (tempbuf_left < 0)
+        {
+#ifdef TC_SEEN_BITMAP
+            tempbuf_overflow = true;
+#endif
             return -1;
+        }
 
         idlist->next = (struct tempbuf_id_list *)&tempbuf[tempbuf_pos];
         tempbuf_pos += sizeof(struct tempbuf_id_list);
@@ -2943,6 +3054,30 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
     tempbufidx = 0;
     tempbuf_pos = commit_entry_count * sizeof(struct tempbuf_searchidx);
 
+#ifdef TC_SEEN_BITMAP
+    /* An index that is not sorted (filename) never touches tempbuf: its
+     * tags go straight from the temporary file to the index file. Yet it
+     * was made to reserve the arrays below, and with long paths the
+     * lookup alone took more room than any sorted index (simulator,
+     * 2026-12-17): the filename index set the song limit. */
+    if (!TAGCACHE_IS_SORTED(index_type))
+        goto tempbuf_ready;
+#endif
+
+    /* Check the room before using it: the lookup memset below ran before
+     * the check further down, and with a few thousand files it cleared
+     * memory past the end of tempbuf (the simulator crashed at 3,000 files,
+     * 2026-12-17; the player overwrote whatever follows the heap). */
+    if ((long)tempbuf_size - 8 - tempbuf_pos
+        - lookup_buffer_depth * (long)sizeof(void **)
+        - TAGFILE_ENTRY_AVG_LENGTH * commit_entry_count < 0)
+    {
+        logf("Buffer way too small!");
+        if (fd >= 0)
+            close(fd);
+        return 0;
+    }
+
     /* Allocate lookup buffer. The first portion of commit_entry_count
      * contains the new tags in the temporary file and the second
      * part for locating entries already in the db.
@@ -2980,6 +3115,9 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
         return 0;
     }
 
+#ifdef TC_SEEN_BITMAP
+tempbuf_ready:
+#endif
     if (fd >= 0)
     {
         /**
@@ -3386,6 +3524,121 @@ static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
     return 1;
 }
 
+#ifdef TC_SEEN_BITMAP
+/* Whether every index fits in tempbuf, worked out before the database is
+ * marked dirty. Past the limit the commit used to fail half way: the
+ * database stayed dirty and even the songs already in it could not be
+ * browsed. Each build_index() reuses tempbuf from the start, so the
+ * largest single index is what must fit. Strings of the unique tags are
+ * counted as if none repeat, so this can refuse a commit that would have
+ * just fitted, never pass one that cannot. Writes the figures to
+ * database_mem.txt for working out the limit on the player. */
+static bool commit_fits(const struct tagcache_header *h, int tmpfd)
+{
+    static long newlen[TAG_COUNT];
+    static long needs[TAG_COUNT];
+    struct master_header tcmh;
+    struct tagcache_header tch;
+    bool ready = tc_stat.ready;   /* the open helpers clear it on a miss */
+    long n = h->entry_count + 1;
+    long worst = 0;
+    int worst_tag = -1;
+    int i, t, fd;
+
+    memset(newlen, 0, sizeof(newlen));
+    memset(needs, 0, sizeof(needs));
+
+    fd = open_master_fd(&tcmh, false);
+    if (fd >= 0)
+    {
+        n += tcmh.tch.entry_count;
+        close(fd);
+    }
+
+    lseek(tmpfd, sizeof(struct tagcache_header), SEEK_SET);
+    for (i = 0; i < h->entry_count; i++)
+    {
+        struct temp_file_entry entry;
+
+        if (read(tmpfd, &entry, sizeof(entry)) != sizeof(entry))
+            break;   /* build_index() reports a damaged file */
+        for (t = 0; t < TAG_COUNT; t++)
+        {
+            if (!TAGCACHE_IS_SORTED(t))
+                continue;
+            /* string + crc; a repeat of a unique tag takes an id list
+             * node in tempbuf_sort() instead */
+            long cost = entry.tag_length[t] + 4;
+            if (TAGCACHE_IS_UNIQUE(t) &&
+                cost < (long)sizeof(struct tempbuf_id_list))
+                cost = sizeof(struct tempbuf_id_list);
+            newlen[t] += cost;
+        }
+        lseek(tmpfd, entry.data_length, SEEK_CUR);
+        do_timed_yield();
+    }
+
+    for (t = 0; t < TAG_COUNT; t++)
+    {
+        long datasize = 0, need, strings;
+
+        /* only the sorted indexes use tempbuf (see build_index()) */
+        if (!TAGCACHE_IS_SORTED(t))
+            continue;
+        fd = open_tag_fd(&tch, t, false);
+        if (fd >= 0)
+        {
+            datasize = tch.datasize;
+            close(fd);
+        }
+
+        /* as laid out in build_index() */
+        need = 8 + n * (long)sizeof(struct tempbuf_searchidx)
+             + (1 + n + datasize / TAGFILE_ENTRY_CHUNK_LENGTH)
+               * (long)sizeof(void **);
+        strings = TAGFILE_ENTRY_AVG_LENGTH * n;
+        /* old entries: tag + 8 byte header, more than tag + crc; plus
+         * one alignment of the id list nodes */
+        if (datasize + newlen[t] + (long)sizeof(struct tempbuf_id_list)
+            > strings)
+            strings = datasize + newlen[t]
+                    + (long)sizeof(struct tempbuf_id_list);
+        need += strings;
+        needs[t] = need;
+
+        if (need > worst)
+        {
+            worst = need;
+            worst_tag = t;
+        }
+    }
+    tc_stat.ready = ready;
+
+    fd = open_db_fd(TAGCACHE_FILE_COMMITMEM, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd >= 0)
+    {
+        char buf[64];
+        int len = snprintf(buf, sizeof(buf),
+                           "entries %ld\nneed %ld (tag %d)\nhave %ld\n",
+                           n - 1, worst, worst_tag, (long)tempbuf_size);
+        write(fd, buf, len);
+        for (t = 0; t < TAG_COUNT; t++)
+        {
+            if (needs[t] == 0)
+                continue;
+            len = snprintf(buf, sizeof(buf), "tag %d %s: %ld\n",
+                           t, tags_str[t], needs[t]);
+            write(fd, buf, len);
+        }
+        close(fd);
+    }
+
+    logf("commit needs %ld of %ld (tag %d)", worst, (long)tempbuf_size,
+         worst_tag);
+    return worst <= (long)tempbuf_size;
+}
+#endif /* TC_SEEN_BITMAP */
+
 static bool commit(void)
 {
     struct tagcache_header tch;
@@ -3523,6 +3776,21 @@ static bool commit(void)
 
     logf("commit %" PRId32 " entries...", tch.entry_count);
 
+#ifdef TC_SEEN_BITMAP
+    /* Too big: leave the database as it was (still browsable, without the
+     * new songs) instead of failing with it marked dirty. */
+    tempbuf_overflow = false;
+    if (!commit_fits(&tch, tmpfd))
+    {
+        close(tmpfd);
+        remove_db_file(TAGCACHE_FILE_TEMP);
+        commit_failed = true;
+        commit_no_memory = true;
+        no_memory_notice = true;
+        goto commit_error;
+    }
+#endif
+
     /* Mark DB dirty so it will stay disabled if commit fails. */
     current_tcmh.dirty = true;
     update_master_header();
@@ -3545,8 +3813,19 @@ static bool commit(void)
         {
             close(tmpfd);
             logf("tagcache failed init");
+#ifdef TC_SEEN_BITMAP
+            /* A reboot frees no memory here: "reboot to apply" came back at
+             * every boot. Drop the waiting file too, or each boot retries
+             * and each update is skipped behind it. The database stays
+             * marked dirty (some tag files may be rewritten already). */
+            remove_db_file(TAGCACHE_FILE_TEMP);
+            commit_failed = true;
+            commit_no_memory = (ret == 0 || tempbuf_overflow);
+            no_memory_notice = commit_no_memory;
+#else
             if (ret == 0)
                 tc_stat.commit_delayed = true;
+#endif
 
             tc_stat.commit_step = 0;
             goto commit_error;
@@ -3586,6 +3865,9 @@ static bool commit(void)
         close(masterfd);
 
         logf("tagcache committed");
+#ifdef TC_SEEN_BITMAP
+        no_memory_notice = false;   /* an older refusal no longer holds */
+#endif
         tagcache_commit_finalize();
 
 #if defined(HAVE_TC_RAMCACHE)
@@ -4927,6 +5209,59 @@ static bool check_deleted_files(void)
     return check_file_refs(true);
 }
 
+#ifdef TC_SEEN_BITMAP
+/* After an update scan: remove the entries whose files it did not find.
+ * Reads the master index once instead of searching the card for every
+ * file. False when the scan did not cover everything (stopped, a folder
+ * failed to open, no bitmap): then check the files one by one as before. */
+static bool delete_unseen_entries(void)
+{
+    struct master_header hdr;
+    struct index_entry idx;
+    const off_t idxsz = sizeof(struct index_entry);
+    bool ok = seen_handle > 0 && seen_scan_complete && !seen_incomplete
+              && tc_stat.ready;
+    int masterfd = ok ? open_master_fd(&hdr, false) : -1;
+
+    if (masterfd < 0)
+    {
+        seen_free();
+        return false;
+    }
+
+    /* the commit only appends: old entries keep their numbers */
+    unsigned int count = MIN(seen_count, (unsigned int)hdr.tch.entry_count);
+    check_total_count = count;
+    processed_dir_count = 0;
+    build_phase = BUILD_CHECK_DELETED;
+
+    for (unsigned int i = 0; i < count && !check_event_queue(); i++)
+    {
+        processed_dir_count = i + 1;
+        if (read_index_entries(masterfd, &idx, 1) != idxsz)
+            break;
+        const unsigned char *bits = core_get_data(seen_handle);
+        if ((idx.flag & FLAG_DELETED) || (bits[i >> 3] & (1 << (i & 7))))
+            continue;
+
+        /* delete_entry() writes the index through its own descriptor */
+        close(masterfd);
+        logf("Entry no longer valid: %u", i);
+        delete_entry(i);
+        masterfd = open_master_fd(&hdr, false);
+        if (masterfd < 0)
+            break;
+        lseek(masterfd, (i + 1) * idxsz, SEEK_CUR);
+        do_timed_yield();
+    }
+
+    if (masterfd >= 0)
+        close(masterfd);
+    seen_free();
+    return true;
+}
+#endif /* TC_SEEN_BITMAP */
+
 /* Note that this function must not be inlined, otherwise the whole point
  * of having the code in a separate function is lost.
  */
@@ -5068,6 +5403,9 @@ static bool check_dir(const char *dirname, int add_files)
     if (!dir)
     {
         logf("tagcache: opendir(%s) failed", dirname);
+#ifdef TC_SEEN_BITMAP
+        seen_incomplete = true; /* its files would look removed */
+#endif
         return false;
     }
 
@@ -5194,6 +5532,10 @@ void do_tagcache_build(const char *path[])
     }
 
     filenametag_fd = open_tag_fd(&header, tag_filename, false);
+#ifdef TC_SEEN_BITMAP
+    if (filenametag_fd >= 0 && tc_stat.ready)
+        seen_alloc(current_tcmh.tch.entry_count);
+#endif
 
     cpu_boost(true);
 
@@ -5300,6 +5642,9 @@ void do_tagcache_build(const char *path[])
      * Left uncommitted, the database stays unusable until then (a rebuild
      * has removed the old one), updates skip the waiting file, and the
      * Database menu shows the scan's count as a build in progress. */
+    seen_scan_complete = ret && !scan_cancelled;
+    if (seen_scan_complete)
+        scan_hint_save(processed_dir_count);
     if (scan_cancelled)
         ret = true;
 #endif
@@ -5417,9 +5762,15 @@ static void tagcache_thread(void)
                                     &message, NULL, NULL) == YESNO_YES)
 #endif
         {
+#ifdef TAGCACHE_LOWMEM
+            build_phase = BUILD_COMMIT;
+#endif
             allocate_tempbuf();
             commit();
             free_tempbuf();
+#ifdef TAGCACHE_LOWMEM
+            build_phase = BUILD_IDLE;
+#endif
         }
     }
 
@@ -5468,21 +5819,38 @@ static void tagcache_thread(void)
 #endif
 
             case Q_REBUILD:
+#ifdef TAGCACHE_LOWMEM
+                build_begin();
+#endif
                 remove_files();
                 remove_db_file(TAGCACHE_FILE_TEMP);
                 tagcache_build();
 #ifdef TAGCACHE_LOWMEM
+                build_end();
                 builds_done++;
 #endif
                 break;
 
             case Q_UPDATE:
+#ifdef TAGCACHE_LOWMEM
+                build_begin();
+#endif
                 tagcache_build();
 #ifdef HAVE_TC_RAMCACHE
                 load_ramcache();
 #endif
+#ifdef TC_SEEN_BITMAP
+                if (!delete_unseen_entries())
+                {
+                    check_total_count = current_tcmh.tch.entry_count;
+                    build_phase = BUILD_CHECK_DELETED;
+                    check_deleted_files();
+                }
+#else
                 check_deleted_files();
+#endif
 #ifdef TAGCACHE_LOWMEM
+                build_end();
                 builds_done++;
 #endif
                 break ;
@@ -5647,6 +6015,51 @@ bool tagcache_build_now_busy(void)
     return build_now_busy;
 }
 
+/* The tagcache thread is building, checking or committing. */
+bool tagcache_build_active(void)
+{
+    return build_phase != BUILD_IDLE;
+}
+
+/* One frame of the build progress screen: what the thread is doing, how
+ * far (the scan against the last complete scan's count) and the time it
+ * has taken. The count alone looked stuck on a long build. */
+void tagcache_show_build_progress(long start_tick)
+{
+    char text[128];
+    long secs = (current_tick - start_tick) / HZ;
+    int count = processed_dir_count; /* tc_stat's copy moves only in tagcache_get_stat() */
+    int total = 0;
+
+    if (tc_stat.commit_step > 0)
+    {
+        count = tc_stat.commit_step;
+        total = tagcache_get_max_commit_step();
+        snprintf(text, sizeof(text), "%s [%d/%d]", str(LANG_TAGCACHE_INIT),
+                 count, total);
+    }
+    else if (build_phase == BUILD_CHECK_DELETED)
+    {
+        total = check_total_count;
+        snprintf(text, sizeof(text), "%s %d/%d",
+                 str(LANG_TAGCACHE_CHECK_DELETED), count, total);
+    }
+    else if (scan_total_hint > 0)
+    {
+        total = MAX(scan_total_hint, count);
+        snprintf(text, sizeof(text), str(LANG_BUILDING_DATABASE_OF),
+                 count, total);
+    }
+    else
+        snprintf(text, sizeof(text), str(LANG_BUILDING_DATABASE), count);
+
+    if (total > 0)
+        splash_progress(MIN(count, total), total, "%s\n%ld:%02ld",
+                        text, secs / 60, secs % 60);
+    else
+        splashf(0, "%s\n%ld:%02ld", text, secs / 60, secs % 60);
+}
+
 void tagcache_build_now(bool rebuild)
 {
     /* at boot the thread may still be checking the database headers */
@@ -5665,21 +6078,22 @@ void tagcache_build_now(bool rebuild)
 #endif
     backlight_on();
     audio_stop();
+    /* the first frames come before the thread starts: not the last
+     * build's count (it showed a full bar at the start) */
+    processed_dir_count = 0;
+    check_total_count = 0;
+    scan_hint_load();   /* the thread reads it again; the first frames need it */
+    build_phase = BUILD_SCAN;
     unsigned int done = builds_done;
     if (rebuild)
         tagcache_rebuild();
     else
         tagcache_update();
 
+    long start = current_tick;
     while (builds_done == done)
     {
-        if (tc_stat.commit_step > 0)
-            splash_progress(tc_stat.commit_step, tagcache_get_max_commit_step(),
-                            "%s [%d/%d]", str(LANG_TAGCACHE_INIT),
-                            tc_stat.commit_step, tagcache_get_max_commit_step());
-        else
-            /* the live count: tc_stat's copy moves only in tagcache_get_stat() */
-            splashf(0, str(LANG_BUILDING_DATABASE), processed_dir_count);
+        tagcache_show_build_progress(start);
 
         int action = get_action(CONTEXT_STD, HZ/2);
         if (action == ACTION_STD_CANCEL && !scan_cancelled)
@@ -5695,6 +6109,22 @@ void tagcache_build_now(bool rebuild)
     backlight_set_timeout_plugged(global_settings.backlight_timeout_plugged);
 #endif
     build_now_busy = false;
+    /* say so, instead of leaving the Database menu waiting on nothing */
+    if (!tagcache_show_no_memory_notice() && !tc_stat.ready)
+        splash(HZ*5, ID2P(LANG_TAGCACHE_BUSY));
+}
+
+/* Tell, once, that the last commit did not fit in memory. With the old
+ * database kept, the new songs are just missing from it: without this
+ * nothing would say why. Returns whether anything was shown. */
+bool tagcache_show_no_memory_notice(void)
+{
+    if (!no_memory_notice)
+        return false;
+    no_memory_notice = false;
+    splash(HZ*5, tc_stat.ready ? ID2P(LANG_TAGCACHE_TOO_BIG_KEPT)
+                               : ID2P(LANG_TAGCACHE_TOO_BIG));
+    return true;
 }
 #endif /* TAGCACHE_LOWMEM */
 

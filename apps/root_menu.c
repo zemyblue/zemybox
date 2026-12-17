@@ -68,6 +68,9 @@
 #endif
 #ifdef HAVE_TAGCACHE
 #include "tagcache.h"
+#ifdef TAGCACHE_LOWMEM
+#include "backlight.h"
+#endif
 #include "tagtree.h"
 #endif
 #include "language.h"
@@ -177,6 +180,9 @@ static int browser(void* param)
             if (!tagcache_is_usable())
             {
                 bool reinit_attempted = false;
+#ifdef TAGCACHE_LOWMEM
+                long wait_start = 0;
+#endif
 
                 /* Now display progress until it's ready or the user exits */
                 while(!tagcache_is_usable())
@@ -201,6 +207,41 @@ static int browser(void* param)
                         continue;
                     }
 
+#ifdef TAGCACHE_LOWMEM
+                    /* Not ready and nothing building (a failed or stopped
+                     * commit): the last scan's count is no progress. It sat
+                     * on screen as "N found" while the screen timed out
+                     * (user, 2026-12-16). Offer a rebuild, once. */
+                    if (!tagcache_build_active())
+                    {
+                        if (!stat->initialized)
+                        {
+                            splash(0, ID2P(LANG_TAGCACHE_BUSY));
+                            continue;
+                        }
+                        if (reinit_attempted)
+                        {
+                            splash(HZ*3, ID2P(LANG_TAGCACHE_BUSY));
+                            break;
+                        }
+                        reinit_attempted = true;
+                        static const char *lines[]={
+                            ID2P(LANG_TAGCACHE_BUSY), ID2P(LANG_TAGCACHE_FORCE_UPDATE)};
+                        static const struct text_message message={lines, 2};
+                        if(gui_syncyesno_run(&message, NULL, NULL) == YESNO_NO)
+                            break;
+                        clear_screen_buffer(false);
+                        tagcache_build_now(true);
+                        continue;
+                    }
+                    /* A build on the tagcache thread (started elsewhere):
+                     * show it and keep the screen on while it runs. */
+                    if (wait_start == 0)
+                        wait_start = current_tick;
+                    backlight_on();
+                    tagcache_show_build_progress(wait_start);
+                    continue;
+#endif
                     /* Re-init if required */
                     if (!reinit_attempted && !stat->ready &&
                         stat->processed_entries == 0 && stat->commit_step == 0)
@@ -272,6 +313,10 @@ static int browser(void* param)
                     }
                 }
             }
+#ifdef TAGCACHE_LOWMEM
+            /* a commit (at boot or on the tagcache thread) that did not fit */
+            tagcache_show_no_memory_notice();
+#endif
             if (!tagcache_is_usable())
                 return GO_TO_PREVIOUS;
 #if defined(TAGCACHE_LOWMEM) && defined(TARGET_AUDIO_BUFFER_CAP)

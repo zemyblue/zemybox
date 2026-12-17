@@ -219,6 +219,9 @@ bool tagcache_rebuild(void);
 #ifdef TAGCACHE_LOWMEM
 void tagcache_build_now(bool rebuild);
 bool tagcache_build_now_busy(void);
+bool tagcache_build_active(void);
+void tagcache_show_build_progress(long start_tick);
+bool tagcache_show_no_memory_notice(void);
 void tagcache_record_runtime_stats(const char *path, long played_ms);
 #endif
 int tagcache_get_max_commit_step(void);
