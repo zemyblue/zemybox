@@ -216,6 +216,34 @@ static bool seen_scan_complete; /* every search root was walked to the end */
 #define TC_SEEN_BITMAP
 /* walked-entry count of the last complete scan: the progress denominator */
 #define TAGCACHE_FILE_SCANCOUNT "database_scan.txt"
+#ifndef PLUGIN
+/* How long each step of a build took, appended to database_time.txt, to
+ * compare firmware versions on the same card. */
+#define TC_BUILD_TIMES
+#define TAGCACHE_FILE_TIMES "database_time.txt"
+#define TC_TIMES_MAX_SIZE 16384
+static struct build_times {
+    long start, scan_end, commit_end, check_end;
+    long tag_ticks[TAG_COUNT];
+    unsigned long tag_card;     /* bit per tag sorted on the card */
+    unsigned long tag_kept;     /* bit per tag whose file was left as it was */
+    int idx_depth;      /* fewest master entries a pass held (idx_bigbuf) */
+    /* where the scan's time goes; summed ticks (10 ms) over many calls */
+    long t_dir;         /* opening folders, reading their entries */
+    long t_add;         /* add_tagcache() in all */
+    long t_probe;       /*   is it a music file (extension) */
+    long t_find;        /*   is it in the database (filename index) */
+    long t_index;       /*   its modification time (master index) */
+    int n_known;        /* files found in the database */
+    int files;          /* entries the scan walked */
+    int new_entries;    /* entries the commit added */
+    int deleted;        /* entries the removed-files step deleted */
+    bool rebuild;
+    bool committed;
+    bool check_bitmap;  /* removed files found by the scan's bitmap, not by
+                           looking up every file */
+} bt;
+#endif
 #endif
 #ifdef TAGCACHE_LOWMEM
 static long tagcache_stack[(DEFAULT_STACK_SIZE + 0x1400)/sizeof(long)];
@@ -451,6 +479,12 @@ static struct tempbuf_searchidx **lookup;
 
 /* Used when building the temporary file. */
 static int cachefd = -1, filenametag_fd;
+#ifdef TC_BUILD_TIMES
+/* The master index, open for the whole update scan like filenametag_fd.
+ * get_index() opened, read and closed it for every file: a search of
+ * /.rockbox on the card each time. */
+static int scan_masterfd = -1;
+#endif
 static int total_entry_count = 0;
 static int data_size = 0;
 static int processed_dir_count;
@@ -926,11 +960,105 @@ static void build_begin(void)
     seen_scan_complete = false;
     check_total_count = 0;
     build_phase = BUILD_SCAN;
+#ifdef TC_BUILD_TIMES
+    memset(&bt, 0, sizeof(bt));
+    bt.start = current_tick;
+#endif
 }
+
+#ifdef TC_BUILD_TIMES
+/* ticks as seconds with one decimal */
+static int times_put(char *buf, int size, const char *what, long ticks)
+{
+    if (ticks < 0)
+        ticks = 0;
+    long tenths = ticks * 10 / HZ;
+    return snprintf(buf, size, "%s %ld.%lds", what, tenths / 10, tenths % 10);
+}
+
+static void NO_INLINE build_times_write(void)
+{
+    char line[96];
+    long end = current_tick;
+    long scan_end = bt.scan_end ? bt.scan_end : end;
+    int fd = open_db_fd(TAGCACHE_FILE_TIMES, O_WRONLY | O_CREAT | O_APPEND);
+    if (fd < 0)
+        return;
+    if (lseek(fd, 0, SEEK_END) > TC_TIMES_MAX_SIZE)
+    {
+        close(fd);
+        fd = open_db_fd(TAGCACHE_FILE_TIMES, O_WRONLY | O_CREAT | O_TRUNC);
+        if (fd < 0)
+            return;
+    }
+
+    int n = snprintf(line, sizeof(line), "%s #%u: ",
+                     bt.rebuild ? "rebuild" : "update", builds_done + 1);
+    n += times_put(line + n, sizeof(line) - n, "total", end - bt.start);
+    write(fd, line, n);
+    write(fd, "\n", 1);
+
+    n = times_put(line, sizeof(line), " scan", scan_end - bt.start);
+    n += snprintf(line + n, sizeof(line) - n, " (files %d%s)\n", bt.files,
+                  scan_cancelled ? ", stopped" : "");
+    write(fd, line, n);
+    n = times_put(line, sizeof(line), "  folders", bt.t_dir);
+    n += times_put(line + n, sizeof(line) - n, ", type", bt.t_probe);
+    n += times_put(line + n, sizeof(line) - n, ", lookup", bt.t_find);
+    n += times_put(line + n, sizeof(line) - n, ", mtime", bt.t_index);
+    n += snprintf(line + n, sizeof(line) - n, " (known %d)\n", bt.n_known);
+    write(fd, line, n);
+    n = times_put(line, sizeof(line), "  new/changed",
+                  bt.t_add - bt.t_probe - bt.t_find - bt.t_index);
+    n += times_put(line + n, sizeof(line) - n, ", other",
+                   (scan_end - bt.start) - bt.t_dir - bt.t_add);
+    write(fd, line, n);
+    write(fd, "\n", 1);
+
+    if (bt.commit_end)
+    {
+        n = times_put(line, sizeof(line), " commit", bt.commit_end - scan_end);
+        n += snprintf(line + n, sizeof(line) - n, " (new %d, idx %d, %s)\n",
+                      bt.new_entries, bt.idx_depth,
+                      bt.committed ? "saved"
+                      : commit_no_memory ? "no memory"
+                      : bt.new_entries == 0 ? "nothing new" : "not saved");
+        write(fd, line, n);
+        for (int i = 0; i < TAG_COUNT; i++)
+        {
+            if (!bt.tag_ticks[i])
+                continue;
+            n = snprintf(line, sizeof(line), "  %s", tags_str[i]);
+            n += times_put(line + n, sizeof(line) - n, "", bt.tag_ticks[i]);
+            n += snprintf(line + n, sizeof(line) - n, "%s%s\n",
+                          (bt.tag_card & (1UL << i)) ? " card" : "",
+                          (bt.tag_kept & (1UL << i)) ? " kept" : "");
+            write(fd, line, n);
+        }
+    }
+
+    if (bt.check_end)
+    {
+        long from = bt.commit_end ? bt.commit_end : scan_end;
+        n = times_put(line, sizeof(line), " delete", bt.check_end - from);
+        if (bt.check_bitmap)
+            n += snprintf(line + n, sizeof(line) - n, " (bitmap, removed %d)\n",
+                          bt.deleted);
+        else
+            n += snprintf(line + n, sizeof(line) - n, " (file check)\n");
+        write(fd, line, n);
+    }
+    write(fd, "\n", 1);
+    close(fd);
+}
+#endif
 
 static void build_end(void)
 {
     seen_free();
+#ifdef TC_BUILD_TIMES
+    build_times_write();
+#endif
     build_phase = BUILD_IDLE;
 }
 #endif /* TC_SEEN_BITMAP */
@@ -2416,7 +2544,13 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
     }
 
     /* Check if the file is supported. */
+#ifdef TC_BUILD_TIMES
+    long t0 = current_tick;
+#endif
     int afmt = probe_file_format(path);
+#ifdef TC_BUILD_TIMES
+    bt.t_probe += current_tick - t0;
+#endif
     if (afmt == AFMT_UNKNOWN)
         return;
 
@@ -2426,8 +2560,16 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
 #endif
 
     /* Be sure the entry doesn't exist. */
+#ifdef TC_BUILD_TIMES
+    t0 = current_tick;
+#endif
     if (filenametag_fd >= 0 && idx_id < 0)
         idx_id = find_entry_disk(path, false);
+#ifdef TC_BUILD_TIMES
+    bt.t_find += current_tick - t0;
+    if (idx_id >= 0)
+        bt.n_known++;
+#endif
 #ifdef TC_SEEN_BITMAP
     if (idx_id >= 0)
         seen_mark(idx_id);
@@ -2441,7 +2583,14 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
         /* TODO: Mark that the index exists (for fast reverse scan) */
         //found_idx[idx_id/8] |= idx_id%8;
 
+#ifdef TC_BUILD_TIMES
+        t0 = current_tick;
+        bool got = get_index(scan_masterfd, idx_id, &idx, true);
+        bt.t_index += current_tick - t0;
+        if (!got)
+#else
         if (!get_index(-1, idx_id, &idx, true))
+#endif
         {
             logf("failed to retrieve index entry");
             DB_LOG("error", "failed to retrieve index entry");
@@ -2457,7 +2606,18 @@ static void NO_INLINE add_tagcache(char *path, unsigned long mtime)
         /* Metadata might have been changed. Delete the entry. */
         logf("Re-adding: %s", path);
         DB_LOG("info", "re-adding");
-        if (!delete_entry(idx_id))
+#ifdef TC_BUILD_TIMES
+        /* delete_entry() writes the index through its own descriptor */
+        if (scan_masterfd >= 0)
+            close(scan_masterfd);
+        scan_masterfd = -1;
+#endif
+        bool deleted = delete_entry(idx_id);
+#ifdef TC_BUILD_TIMES
+        struct master_header mh;
+        scan_masterfd = open_master_fd(&mh, false);
+#endif
+        if (!deleted)
         {
             logf("delete_entry failed: %d", idx_id);
             DB_LOG("error", "delete entry failed");
@@ -3189,6 +3349,24 @@ static bool ext_merge2(int a, int b, int out, char *buf)
     return ok;
 }
 
+#ifdef TC_SEEN_BITMAP
+/* The free end of tempbuf as an index_entry buffer for the master index
+ * passes. With IDX_BUF_DEPTH (16) entries a pass read, sought back and
+ * wrote 1.5 KB at a time: each sorted tag took 1.7 s to rewrite the
+ * master index of 923 entries on the player, even for a tag file of
+ * a few strings (2026-12-17). NULL when it holds no more than idxbuf. */
+static struct index_entry *idx_bigbuf(const char *from, const char *end,
+                                      int *depth)
+{
+    const char *a = (const char *)ALIGN_UP((uintptr_t)from, sizeof(long));
+    long n = (end > a) ? (end - a) / (long)sizeof(struct index_entry) : 0;
+    if (n <= IDX_BUF_DEPTH)
+        return NULL;
+    *depth = (int)MIN(n, 0x7fffL);
+    return (struct index_entry *)a;
+}
+#endif
+
 /* Like build_index(), for a sorted index that does not fit in tempbuf.
  * Same return values. */
 static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
@@ -3456,7 +3634,15 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         }
     }
 
-    /* 4. the master index entries */
+    /* 4. the master index entries; prev and rec are free again */
+    int depth = IDX_BUF_DEPTH;
+    struct index_entry *ib = idx_bigbuf(prev, tempbuf + tempbuf_size, &depth);
+    if (!ib)
+        ib = idxbuf;
+#ifdef TC_BUILD_TIMES
+    if (!bt.idx_depth || depth < bt.idx_depth)
+        bt.idx_depth = depth;
+#endif
     masterfd = open_db_fd(TAGCACHE_FILE_MASTER, O_RDWR);
     if (masterfd < 0)
     {
@@ -3491,10 +3677,10 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
         lseek(masterfd, sizeof(struct master_header), SEEK_SET);
         for (i = 0; i < tcmh.tch.entry_count && !error; )
         {
-            int j, n = MIN(tcmh.tch.entry_count - i, IDX_BUF_DEPTH);
+            int j, n = MIN(tcmh.tch.entry_count - i, depth);
             int loc = lseek(masterfd, 0, SEEK_CUR);
 
-            if (read_index_entries(masterfd, idxbuf, n)
+            if (read_index_entries(masterfd, ib, n)
                 != (ssize_t)sizeof(struct index_entry) * n)
             {
                 error = true;
@@ -3503,13 +3689,13 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
             for (j = 0; j < n; j++)
             {
                 int32_t seek;
-                if (idxbuf[j].flag & FLAG_DELETED)
+                if (ib[j].flag & FLAG_DELETED)
                     continue;
                 if (unique)
                 {
                     /* oldseek[] is in file order: find the string */
                     long lo = 0, hi = nold;
-                    int32_t want = idxbuf[j].tag_seek[index_type];
+                    int32_t want = ib[j].tag_seek[index_type];
                     seek = -1;
                     while (lo < hi)
                     {
@@ -3530,10 +3716,10 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
                     error = true;
                     break;
                 }
-                idxbuf[j].tag_seek[index_type] = seek;
+                ib[j].tag_seek[index_type] = seek;
             }
             lseek(masterfd, loc, SEEK_SET);
-            if (!error && write_index_entries(masterfd, idxbuf, n)
+            if (!error && write_index_entries(masterfd, ib, n)
                 != (ssize_t)sizeof(struct index_entry) * n)
                 error = true;
             i += n;
@@ -3544,14 +3730,14 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
     lseek(masterfd, masterfd_pos, SEEK_SET);
     for (i = 0; i < h->entry_count && !error; )
     {
-        int j, n = MIN(h->entry_count - i, IDX_BUF_DEPTH);
+        int j, n = MIN(h->entry_count - i, depth);
         int loc = lseek(masterfd, 0, SEEK_CUR);
 
         if (init)
-            memset(idxbuf, 0, sizeof(struct index_entry) * IDX_BUF_DEPTH);
+            memset(ib, 0, sizeof(struct index_entry) * n);
         else
         {
-            if (read_index_entries(masterfd, idxbuf, n)
+            if (read_index_entries(masterfd, ib, n)
                 != (ssize_t)sizeof(struct index_entry) * n)
             {
                 error = true;
@@ -3567,9 +3753,9 @@ static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
                 error = true;
                 break;
             }
-            idxbuf[j].tag_seek[index_type] = seek;
+            ib[j].tag_seek[index_type] = seek;
         }
-        if (!error && write_index_entries(masterfd, idxbuf, n)
+        if (!error && write_index_entries(masterfd, ib, n)
             != (ssize_t)sizeof(struct index_entry) * n)
             error = true;
         i += n;
@@ -3605,6 +3791,11 @@ static int NO_INLINE build_index(int index_type, struct tagcache_header *h, int 
     struct tagcache_header tch;
     struct master_header   tcmh;
     struct index_entry idxbuf[IDX_BUF_DEPTH];
+    struct index_entry *ib = idxbuf;   /* idx_bigbuf() when it fits */
+    int depth = IDX_BUF_DEPTH;
+#ifdef TC_SEEN_BITMAP
+    bool old_complete = false;  /* every string of the old file is loaded */
+#endif
     int idxbuf_pos;
     int fd = -1, masterfd;
     bool error = false;
@@ -3723,6 +3914,9 @@ tempbuf_ready:
         if (TAGCACHE_IS_SORTED(index_type))
         {
             logf("loading tags...");
+#ifdef TC_SEEN_BITMAP
+            old_complete = true;
+#endif
             for (i = 0; i < tch.entry_count && !USR_CANCEL; i++)
             {
                 struct tagfile_entry entry;
@@ -3731,6 +3925,9 @@ tempbuf_ready:
                 switch (read_tagfile_entry_and_tag(fd, &entry, build_idx_buf, build_idx_bufsz))
                 {
                     case e_SUCCESS_LEN_ZERO: /* Skip deleted entries. */
+#ifdef TC_SEEN_BITMAP
+                        old_complete = false;   /* a rewrite drops it */
+#endif
                         continue;
                     case e_SUCCESS:
                          break;
@@ -3753,6 +3950,9 @@ tempbuf_ready:
                  * is saved so we can later reindex the master lookup
                  * table when the index gets resorted.
                  */
+#ifdef TC_SEEN_BITMAP
+                long before = tempbufidx;
+#endif
                 ret = tempbuf_insert(build_idx_buf, loc/TAGFILE_ENTRY_CHUNK_LENGTH
                                      + commit_entry_count, entry.idx_id,
                                      TAGCACHE_IS_UNIQUE(index_type));
@@ -3761,6 +3961,12 @@ tempbuf_ready:
                     close(fd);
                     return -3;
                 }
+#ifdef TC_SEEN_BITMAP
+                /* where it is now, for an index kept as it is
+                 * (tempbuf_sort() sets it again otherwise) */
+                if (tempbufidx > before)
+                    ((struct tempbuf_searchidx *)tempbuf)[before].seek = loc;
+#endif
                 do_timed_yield();
             }
             logf("done");
@@ -3921,6 +4127,22 @@ tempbuf_ready:
         }
         logf("done");
 
+#ifdef TC_SEEN_BITMAP
+        /* Every new string is already in the old file (the artist, album
+         * or genre of a new episode): the file and the old entries' seeks
+         * stay as they are. Sorting and writing it again, then rewriting
+         * the master index for it, took 1.2-1.8 s a tag on the player for
+         * one new song (2026-12-17). A file with deleted strings or merged
+         * duplicates is written again, as a rewrite would change it. */
+        if (TAGCACHE_IS_UNIQUE(index_type) && old_complete && !error
+            && tempbufidx == tch.entry_count)
+        {
+#ifdef TC_BUILD_TIMES
+            bt.tag_kept |= 1UL << index_type;
+#endif
+            goto new_entries;
+        }
+#endif
         /* Sort the buffer data and write it to the index file. */
         lseek(fd, sizeof(struct tagcache_header), SEEK_SET);
         /**
@@ -3935,6 +4157,21 @@ tempbuf_ready:
             goto error_exit;
         logf("sorted %d tags", i);
 
+#ifdef TC_SEEN_BITMAP
+        /* the sort is done: what is left of tempbuf past the strings
+         * (and the crc list at its end) holds many index entries */
+        ib = idx_bigbuf(&tempbuf[tempbuf_pos],
+                        &tempbuf[tempbuf_size - 4 * (tempbufidx + 1)], &depth);
+        if (!ib)
+        {
+            ib = idxbuf;
+            depth = IDX_BUF_DEPTH;
+        }
+#endif
+#ifdef TC_BUILD_TIMES
+        if (!bt.idx_depth || depth < bt.idx_depth)
+            bt.idx_depth = depth;
+#endif
         /**
          * Now update all indexes in the master lookup file.
          */
@@ -3945,9 +4182,9 @@ tempbuf_ready:
             int j;
             int loc = lseek(masterfd, 0, SEEK_CUR);
 
-            idxbuf_pos = MIN(tcmh.tch.entry_count - i, IDX_BUF_DEPTH);
+            idxbuf_pos = MIN(tcmh.tch.entry_count - i, depth);
 
-            if (read_index_entries(masterfd, idxbuf, idxbuf_pos) !=
+            if (read_index_entries(masterfd, ib, idxbuf_pos) !=
                 (ssize_t)sizeof(struct index_entry) * idxbuf_pos)
             {
                 logf("read fail #5");
@@ -3958,21 +4195,21 @@ tempbuf_ready:
 
             for (j = 0; j < idxbuf_pos; j++)
             {
-                if (idxbuf[j].flag & FLAG_DELETED)
+                if (ib[j].flag & FLAG_DELETED)
                 {
                     /* We can just ignore deleted entries. */
-                    // idxbuf[j].tag_seek[index_type] = 0;
+                    // ib[j].tag_seek[index_type] = 0;
                     continue;
                 }
 
-                idxbuf[j].tag_seek[index_type] = tempbuf_find_location(
-                    idxbuf[j].tag_seek[index_type]/TAGFILE_ENTRY_CHUNK_LENGTH
+                ib[j].tag_seek[index_type] = tempbuf_find_location(
+                    ib[j].tag_seek[index_type]/TAGFILE_ENTRY_CHUNK_LENGTH
                     + commit_entry_count);
 
-                if (idxbuf[j].tag_seek[index_type] < 0)
+                if (ib[j].tag_seek[index_type] < 0)
                 {
                     logf("update error: %" PRId32 "/%d/%" PRId32,
-                         idxbuf[j].flag, i+j, tcmh.tch.entry_count);
+                         ib[j].flag, i+j, tcmh.tch.entry_count);
                     error = true;
                     goto error_exit;
                 }
@@ -3981,7 +4218,7 @@ tempbuf_ready:
             }
 
             /* Write back the updated index. */
-            if (write_index_entries(masterfd, idxbuf, idxbuf_pos) !=
+            if (write_index_entries(masterfd, ib, idxbuf_pos) !=
                 (ssize_t)sizeof(struct index_entry) * idxbuf_pos)
             {
                 logf("write fail");
@@ -3995,6 +4232,9 @@ tempbuf_ready:
     /**
      * Walk through the temporary file containing the new tags.
      */
+#ifdef TC_SEEN_BITMAP
+new_entries:
+#endif
     // build_normal_index(h, tmpfd, masterfd, idx);
     logf("updating new indices...");
     lseek(masterfd, masterfd_pos, SEEK_SET);
@@ -4004,16 +4244,16 @@ tempbuf_ready:
     {
         int j;
 
-        idxbuf_pos = MIN(h->entry_count - i, IDX_BUF_DEPTH);
+        idxbuf_pos = MIN(h->entry_count - i, depth);
         if (init)
         {
-            memset(idxbuf, 0, sizeof(struct index_entry)*IDX_BUF_DEPTH);
+            memset(ib, 0, sizeof(struct index_entry)*idxbuf_pos);
         }
         else
         {
             int loc = lseek(masterfd, 0, SEEK_CUR);
 
-            if (read_index_entries(masterfd, idxbuf, idxbuf_pos) !=
+            if (read_index_entries(masterfd, ib, idxbuf_pos) !=
                 (ssize_t)sizeof(struct index_entry) * idxbuf_pos)
             {
                 logf("read fail #6");
@@ -4061,7 +4301,7 @@ tempbuf_ready:
                 }
 
                 /* Write to index file. */
-                idxbuf[j].tag_seek[index_type] = lseek(fd, 0, SEEK_CUR);
+                ib[j].tag_seek[index_type] = lseek(fd, 0, SEEK_CUR);
                 fe.tag_length = entry.tag_length[index_type];
                 fe.idx_id = tcmh.tch.entry_count + i + j;
                 write_tagfile_entry(fd, &fe);
@@ -4075,8 +4315,8 @@ tempbuf_ready:
             else
             {
                 /* Locate the correct entry from the sorted array. */
-                idxbuf[j].tag_seek[index_type] = tempbuf_find_location(i + j);
-                if (idxbuf[j].tag_seek[index_type] < 0)
+                ib[j].tag_seek[index_type] = tempbuf_find_location(i + j);
+                if (ib[j].tag_seek[index_type] < 0)
                 {
                     logf("entry not found (%d)", j);
                     error = true;
@@ -4086,7 +4326,7 @@ tempbuf_ready:
         }
 
         /* Write index. */
-        if (write_index_entries(masterfd, idxbuf, idxbuf_pos) !=
+        if (write_index_entries(masterfd, ib, idxbuf_pos) !=
             (ssize_t)sizeof(struct index_entry) * idxbuf_pos)
         {
             logf("tagcache: write fail #4");
@@ -4442,6 +4682,9 @@ static bool commit(void)
     }
 
     logf("commit %" PRId32 " entries...", tch.entry_count);
+#ifdef TC_BUILD_TIMES
+    bt.new_entries = tch.entry_count;
+#endif
 
 #ifdef TC_SEEN_BITMAP
     /* Too big: leave the database as it was (still browsable, without the
@@ -4487,6 +4730,9 @@ static bool commit(void)
             continue;
 
         tc_stat.commit_step++;
+#ifdef TC_BUILD_TIMES
+        long tag_start = current_tick;
+#endif
 #ifdef TC_SEEN_BITMAP
         /* called from here, not from build_index(): both keep an index
          * buffer on the small tagcache thread stack */
@@ -4495,6 +4741,11 @@ static bool commit(void)
         else
 #endif
         ret = build_index(i, &tch, tmpfd);
+#ifdef TC_BUILD_TIMES
+        bt.tag_ticks[i] = MAX(1, current_tick - tag_start);
+        if (tag_ext[i])
+            bt.tag_card |= 1UL << i;
+#endif
         if (ret <= 0)
         {
 #ifdef TC_SEEN_BITMAP
@@ -4558,6 +4809,9 @@ static bool commit(void)
         close(masterfd);
 
         logf("tagcache committed");
+#ifdef TC_BUILD_TIMES
+        bt.committed = true;
+#endif
 #ifdef TC_SEEN_BITMAP
         no_memory_notice = false;   /* an older refusal no longer holds */
 #endif
@@ -5941,6 +6195,9 @@ static bool delete_unseen_entries(void)
         close(masterfd);
         logf("Entry no longer valid: %u", i);
         delete_entry(i);
+#ifdef TC_BUILD_TIMES
+        bt.deleted++;
+#endif
         masterfd = open_master_fd(&hdr, false);
         if (masterfd < 0)
             break;
@@ -6092,7 +6349,13 @@ static bool check_dir(const char *dirname, int add_files)
 {
     int success = false;
 
+#ifdef TC_BUILD_TIMES
+    long t0 = current_tick;
+#endif
     DIR *dir = opendir(dirname);
+#ifdef TC_BUILD_TIMES
+    bt.t_dir += current_tick - t0;
+#endif
     if (!dir)
     {
         logf("tagcache: opendir(%s) failed", dirname);
@@ -6104,7 +6367,13 @@ static bool check_dir(const char *dirname, int add_files)
 
     /* check for a database.ignore and database.unignore */
     int ignore, unignore;
+#ifdef TC_BUILD_TIMES
+    t0 = current_tick;
+#endif
     check_ignore(dirname, &ignore, &unignore);
+#ifdef TC_BUILD_TIMES
+    bt.t_dir += current_tick - t0;
+#endif
 
     /* don't do anything if both ignore and unignore are there */
     if (ignore != unignore)
@@ -6123,7 +6392,13 @@ static bool check_dir(const char *dirname, int add_files)
     /* Recursively scan the dir. */
     while (!check_event_queue())
     {
+#ifdef TC_BUILD_TIMES
+        t0 = current_tick;
+#endif
         struct dirent *entry = readdir(dir);
+#ifdef TC_BUILD_TIMES
+        bt.t_dir += current_tick - t0;
+#endif
         if (entry == NULL)
         {
             success = true;
@@ -6140,7 +6415,13 @@ static bool check_dir(const char *dirname, int add_files)
             continue;
 #endif
 
+#ifdef TC_BUILD_TIMES
+        t0 = current_tick;
+#endif
         struct dirinfo info = dir_get_info(dir, entry);
+#ifdef TC_BUILD_TIMES
+        bt.t_dir += current_tick - t0;
+#endif
         size_t len = strlen(curpath);
         path_append(&curpath[len-1], PA_SEP_HARD, entry->d_name,
                     sizeof (curpath) - len);
@@ -6162,7 +6443,13 @@ static bool check_dir(const char *dirname, int add_files)
             tc_stat.curentry = curpath;
 
             /* Add a new entry to the temporary db file. */
+#ifdef TC_BUILD_TIMES
+            t0 = current_tick;
+#endif
             add_tagcache(curpath, info.mtime);
+#ifdef TC_BUILD_TIMES
+            bt.t_add += current_tick - t0;
+#endif
 
             /* Wait until current path for debug screen is read and unset. */
             while (tc_stat.syncscreen && tc_stat.curentry != NULL)
@@ -6174,7 +6461,13 @@ static bool check_dir(const char *dirname, int add_files)
         str_setlen(curpath, len);
     }
 
+#ifdef TC_BUILD_TIMES
+    t0 = current_tick;
+#endif
     closedir(dir);
+#ifdef TC_BUILD_TIMES
+    bt.t_dir += current_tick - t0;
+#endif
 
     return success;
 }
@@ -6236,7 +6529,11 @@ void do_tagcache_build(const char *path[])
         if (mfd >= 0)
         {
             seen_alloc(mh.tch.entry_count);
+#ifdef TC_BUILD_TIMES
+            scan_masterfd = mfd;    /* kept for add_tagcache() */
+#else
             close(mfd);
+#endif
         }
         tc_stat.ready = true;
     }
@@ -6341,6 +6638,11 @@ void do_tagcache_build(const char *path[])
         close(filenametag_fd);
         filenametag_fd = -1;
     }
+#ifdef TC_BUILD_TIMES
+    if (scan_masterfd >= 0)
+        close(scan_masterfd);
+    scan_masterfd = -1;
+#endif
 
 #if !defined(__PCTOOL__) && defined(TAGCACHE_LOWMEM)
     /* Back stopped the scan: commit what it found, as the next boot would.
@@ -6364,10 +6666,17 @@ void do_tagcache_build(const char *path[])
 #ifdef __PCTOOL__
     allocate_tempbuf();
 #endif
+#ifdef TC_BUILD_TIMES
+    bt.scan_end = current_tick;
+    bt.files = processed_dir_count;
+#endif
     if (commit())
     {
         logf("tagcache built!");
     }
+#ifdef TC_BUILD_TIMES
+    bt.commit_end = current_tick;
+#endif
 #ifdef __PCTOOL__
     free_tempbuf();
 #endif
@@ -6527,6 +6836,9 @@ static void tagcache_thread(void)
 #ifdef TAGCACHE_LOWMEM
                 build_begin();
 #endif
+#ifdef TC_BUILD_TIMES
+                bt.rebuild = true;
+#endif
                 remove_files();
                 remove_db_file(TAGCACHE_FILE_TEMP);
                 tagcache_build();
@@ -6551,6 +6863,11 @@ static void tagcache_thread(void)
                     build_phase = BUILD_CHECK_DELETED;
                     check_deleted_files();
                 }
+#ifdef TC_BUILD_TIMES
+                else
+                    bt.check_bitmap = true;
+                bt.check_end = current_tick;
+#endif
 #else
                 check_deleted_files();
 #endif
