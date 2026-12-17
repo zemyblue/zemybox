@@ -65,6 +65,9 @@
 #ifdef APPLICATION
 #include <unistd.h> /* readlink() */
 #include <limits.h> /* PATH_MAX */
+#if !defined(__PCTOOL__) && !defined(PLUGIN)
+#include "mv.h"   /* volume_size() */
+#endif
 #endif
 #include "config.h"
 #include "ata_idle_notify.h"
@@ -2998,13 +3001,605 @@ static bool build_numeric_indices(struct tagcache_header *h, int tmpfd)
     return true;
 }
 
+#ifdef TC_SEEN_BITMAP
+/* ------------------------------------------------------------------------
+ * Sorting an index on the card, for a library too big for tempbuf.
+ *
+ * build_index() holds every string of a sorted index in tempbuf to sort
+ * it; on the player that ran out at one or two thousand songs. When an
+ * index does not fit, build_index_ext() sorts it in pieces instead:
+ *   1. read the old index file and the new tags into tempbuf until it is
+ *      full, sort that and write it out as a run file; repeat;
+ *   2. merge the run files two at a time until one is left;
+ *   3. write the index file from the last run, merging repeats of a unique
+ *      tag, and note each string's new place;
+ *   4. point the master index entries at the new places.
+ * Only an array of seek positions (4 bytes a string) stays in memory.
+ * The files come out as build_index() writes them: entries in the same
+ * order (equal strings are ordered by where they came from, which also
+ * keeps the variant build_index() keeps of a unique tag that differs only
+ * in case: the old one, else the first new one).
+ * --------------------------------------------------------------------- */
+#define TAGCACHE_FILE_RUN "database_run%d.tcd"
+#define EXT_RUN_MAX 64          /* run file numbers: n runs use 2n-1 */
+#define EXT_WORK_MIN (4 * TAGCACHE_BUFSZ)
+
+struct ext_rec {                /* in a run file, followed by the string */
+    int32_t ref;                /* < nold: old string; else new entry */
+    int32_t len;                /* string length with its NUL */
+};
+
+static bool tag_ext[TAG_COUNT]; /* set by commit_fits() */
+
+static int ext_strcmp(const char *a, const char *b)
+{
+    /* as compare() */
+    if (strcmp(a, UNTAGGED) == 0)
+        return strcmp(b, UNTAGGED) == 0 ? 0 : -1;
+    if (strcmp(b, UNTAGGED) == 0)
+        return 1;
+    return strncasecmp(a, b, TAG_MAXLEN);
+}
+
+static int ext_compare(const void *p1, const void *p2)
+{
+    const struct ext_rec *r1 = *(const struct ext_rec * const *)p1;
+    const struct ext_rec *r2 = *(const struct ext_rec * const *)p2;
+    int c;
+
+    do_timed_yield();
+    c = ext_strcmp((const char *)(r1 + 1), (const char *)(r2 + 1));
+    if (c != 0)
+        return c;
+    return r1->ref < r2->ref ? -1 : (r1->ref > r2->ref);
+}
+
+static int ext_open_run(int n, int flags)
+{
+    char buf[MAX_PATH];
+    return open_pathfmt(buf, sizeof(buf), flags, "%s/" TAGCACHE_FILE_RUN,
+                        tc_stat.db_path, n);
+}
+
+static void ext_remove_run(int n)
+{
+    char buf[MAX_PATH];
+    snprintf(buf, sizeof(buf), TAGCACHE_FILE_RUN, n);
+    remove_db_file(buf);
+}
+
+/* Reads one record into rec (struct, then the string): false at the end
+ * of the run or on a damaged one (*bad set). */
+static bool ext_read_rec(int fd, struct ext_rec *rec, bool *bad)
+{
+    ssize_t rc = read(fd, rec, sizeof(*rec));
+    if (rc == 0)
+        return false;
+    if (rc != sizeof(*rec) || rec->len <= 0 || rec->len > TAGCACHE_BUFSZ
+        || read(fd, rec + 1, rec->len) != rec->len)
+    {
+        *bad = true;
+        return false;
+    }
+    ((char *)(rec + 1))[rec->len - 1] = '\0';
+    return true;
+}
+
+static bool ext_write_rec(int fd, const struct ext_rec *rec)
+{
+    ssize_t n = sizeof(*rec) + rec->len;
+    return write(fd, rec, n) == n;
+}
+
+/* The run being filled: records from the top of the area down, pointers
+ * to them from the bottom up. */
+struct ext_fill {
+    char *base;
+    long size;
+    long nptr;                  /* pointers at base */
+    long top;                   /* records start here */
+    int runs;
+};
+
+static bool ext_flush(struct ext_fill *f)
+{
+    struct ext_rec **ptr = (struct ext_rec **)f->base;
+    int fd;
+    long i;
+
+    if (f->nptr == 0)
+        return true;
+    if (f->runs >= EXT_RUN_MAX / 2)
+        return false;   /* too many to merge: refuse before any write */
+    qsort(ptr, f->nptr, sizeof(*ptr), ext_compare);
+    fd = ext_open_run(f->runs, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0)
+        return false;
+    for (i = 0; i < f->nptr; i++)
+    {
+        if (!ext_write_rec(fd, ptr[i]))
+        {
+            close(fd);
+            return false;
+        }
+        do_timed_yield();
+    }
+    close(fd);
+    f->runs++;
+    f->nptr = 0;
+    f->top = f->size;
+    return true;
+}
+
+static bool ext_add(struct ext_fill *f, int32_t ref, const char *str)
+{
+    long len = strlen(str) + 1;
+    long need = ALIGN_UP(sizeof(struct ext_rec) + len, sizeof(long));
+
+    if ((f->nptr + 1) * (long)sizeof(void *) > f->top - need)
+    {
+        if (!ext_flush(f))
+            return false;
+    }
+    f->top -= need;
+    struct ext_rec *rec = (struct ext_rec *)(f->base + f->top);
+    rec->ref = ref;
+    rec->len = len;
+    memcpy(rec + 1, str, len);
+    ((struct ext_rec **)f->base)[f->nptr++] = rec;
+    return true;
+}
+
+/* Merges runs a and b into run out. */
+static bool ext_merge2(int a, int b, int out, char *buf)
+{
+    struct ext_rec *rec_a = (struct ext_rec *)buf;
+    struct ext_rec *rec_b = (struct ext_rec *)(buf + sizeof(struct ext_rec)
+                                            + TAGCACHE_BUFSZ);
+    bool bad = false, ok = true;
+    int fa = ext_open_run(a, O_RDONLY);
+    int fb = ext_open_run(b, O_RDONLY);
+    int fo = ext_open_run(out, O_WRONLY | O_CREAT | O_TRUNC);
+
+    if (fa < 0 || fb < 0 || fo < 0)
+        ok = false;
+    else
+    {
+        bool ha = ext_read_rec(fa, rec_a, &bad);
+        bool hb = ext_read_rec(fb, rec_b, &bad);
+
+        while (ok && !bad && (ha || hb))
+        {
+            bool take_a = ha && (!hb || ext_compare(&rec_a, &rec_b) <= 0);
+            if (!ext_write_rec(fo, take_a ? rec_a : rec_b))
+                ok = false;
+            else if (take_a)
+                ha = ext_read_rec(fa, rec_a, &bad);
+            else
+                hb = ext_read_rec(fb, rec_b, &bad);
+        }
+        if (bad)
+            ok = false;
+    }
+    if (fa >= 0) close(fa);
+    if (fb >= 0) close(fb);
+    if (fo >= 0) close(fo);
+    ext_remove_run(a);
+    ext_remove_run(b);
+    return ok;
+}
+
+/* Like build_index(), for a sorted index that does not fit in tempbuf.
+ * Same return values. */
+static int NO_INLINE build_index_ext(int index_type, struct tagcache_header *h,
+                           int tmpfd)
+{
+    struct tagcache_header tch;
+    struct master_header tcmh;
+    struct index_entry idxbuf[IDX_BUF_DEPTH];
+    struct ext_fill fill;
+    bool unique = TAGCACHE_IS_UNIQUE(index_type);
+    bool error = false, init;
+    long nold = 0;              /* old strings (unique) or master entries */
+    long nmaster = 0;
+    int32_t *oldseek = NULL;    /* unique: seek of each old string */
+    long i;
+    int fd = -1, masterfd = -1, run_lo, run_hi;
+    int masterfd_pos;
+
+    logf("Building index on the card: %d", index_type);
+
+    masterfd = open_master_fd(&tcmh, false);
+    if (masterfd >= 0)
+    {
+        nmaster = tcmh.tch.entry_count;
+        close(masterfd);
+        masterfd = -1;
+    }
+    else
+        remove_files(); /* as build_index() */
+
+    /* 1. runs */
+    fd = open_tag_fd(&tch, index_type, true);
+    if (fd >= 0 && unique)
+        oldseek = (int32_t *)tempbuf;
+    else if (!unique)
+        nold = nmaster;
+
+    fill.base = tempbuf + ALIGN_UP((unique && fd >= 0 ? tch.entry_count : 0)
+                                   * sizeof(int32_t), sizeof(long));
+    fill.size = tempbuf_size - (fill.base - tempbuf);
+    fill.size &= ~(long)(sizeof(long) - 1);
+    fill.nptr = 0;
+    fill.top = fill.size;
+    fill.runs = 0;
+    if (fill.size < EXT_WORK_MIN)
+    {
+        if (fd >= 0)
+            close(fd);
+        return 0;
+    }
+
+    if (fd >= 0)
+    {
+        for (i = 0; i < tch.entry_count && !USR_CANCEL; i++)
+        {
+            struct tagfile_entry entry;
+            int loc = lseek(fd, 0, SEEK_CUR);
+            int32_t ref;
+
+            switch (read_tagfile_entry_and_tag(fd, &entry, build_idx_buf,
+                                               build_idx_bufsz))
+            {
+                case e_SUCCESS_LEN_ZERO:
+                    continue;
+                case e_SUCCESS:
+                    break;
+                default:
+                    close(fd);
+                    return -2;
+            }
+            if (unique)
+            {
+                oldseek[nold] = loc;
+                ref = nold++;
+            }
+            else
+            {
+                ref = entry.idx_id;     /* the master entry it belongs to */
+                if (ref < 0 || ref >= nmaster)
+                {
+                    close(fd);
+                    for (long r = 0; r < fill.runs; r++)
+                        ext_remove_run(r);
+                    return -2;          /* nothing written yet */
+                }
+            }
+            if (!ext_add(&fill, ref, build_idx_buf))
+            {
+                close(fd);
+                return 0;
+            }
+            do_timed_yield();
+        }
+    }
+
+    lseek(tmpfd, sizeof(struct tagcache_header), SEEK_SET);
+    for (i = 0; i < h->entry_count && !USR_CANCEL; i++)
+    {
+        struct temp_file_entry entry;
+
+        if (read(tmpfd, &entry, sizeof(entry)) != sizeof(entry)
+            || entry.tag_length[index_type] >= build_idx_bufsz)
+        {
+            error = true;
+            break;
+        }
+        lseek(tmpfd, entry.tag_offset[index_type], SEEK_CUR);
+        if (read(tmpfd, build_idx_buf, entry.tag_length[index_type])
+            != entry.tag_length[index_type])
+        {
+            error = true;
+            break;
+        }
+        str_setlen(build_idx_buf, entry.tag_length[index_type]);
+        if (!ext_add(&fill, nold + i, build_idx_buf))
+        {
+            if (fd >= 0)
+                close(fd);
+            return 0;
+        }
+        lseek(tmpfd, entry.data_length - entry.tag_offset[index_type]
+              - entry.tag_length[index_type], SEEK_CUR);
+        do_timed_yield();
+    }
+    /* the old file is read: free its handle for the merge (tmpfd, three
+     * run files, the font) and write the new one in its place below */
+    if (fd >= 0)
+    {
+        close(fd);
+        fd = -1;
+    }
+    if (error || USR_CANCEL || !ext_flush(&fill))
+    {
+        for (i = 0; i < fill.runs; i++)
+            ext_remove_run(i);
+        return error ? -2 : USR_CANCEL ? -1 : 0;
+    }
+
+    /* 2. merge: runs run_lo..run_hi-1 are live; new ones go on top */
+    run_lo = 0;
+    run_hi = fill.runs;
+    while (run_hi - run_lo > 1 && !USR_CANCEL)
+    {
+        if (run_hi >= EXT_RUN_MAX)
+        {
+            error = true;   /* cannot happen: ext_flush() stops at half */
+            break;
+        }
+        if (!ext_merge2(run_lo, run_lo + 1, run_hi, fill.base))
+        {
+            error = true;
+            break;
+        }
+        run_lo += 2;
+        run_hi++;
+    }
+    if (error || USR_CANCEL)
+    {
+        for (i = run_lo; i < run_hi; i++)
+            ext_remove_run(i);
+        return error ? -2 : -1;
+    }
+
+    /* 3. the index file from the last run; newseek[ref] = its place */
+    long nref = nold + h->entry_count;
+    int32_t *newseek = (int32_t *)fill.base;
+    char *prev = (char *)(newseek + nref);
+    struct ext_rec *rec = (struct ext_rec *)ALIGN_UP((uintptr_t)
+                          (prev + TAGCACHE_BUFSZ), sizeof(long));
+    if ((char *)(rec + 1) + TAGCACHE_BUFSZ > tempbuf + tempbuf_size)
+    {
+        /* commit_fits() checked this: nothing has been written yet */
+        error = true;
+        goto ext_cleanup;
+    }
+    for (i = 0; i < nref; i++)
+        newseek[i] = -1;
+
+    if (fd < 0)
+    {
+        fd = open_pathfmt(build_idx_buf, build_idx_bufsz,
+                          O_RDWR | O_CREAT | O_TRUNC,
+                          "%s/" TAGCACHE_FILE_INDEX,
+                          tc_stat.db_path, index_type);
+        if (fd < 0)
+        {
+            error = true;
+            goto ext_cleanup;
+        }
+    }
+    tch.magic = TAGCACHE_MAGIC;
+    tch.entry_count = 0;
+    tch.datasize = 0;
+    lseek(fd, 0, SEEK_SET);
+    if (write_tagcache_header(fd, &tch) != sizeof(struct tagcache_header))
+    {
+        error = true;
+        goto ext_cleanup;
+    }
+    ftruncate(fd, sizeof(struct tagcache_header));
+
+    {
+        int runfd = run_hi > run_lo ? ext_open_run(run_lo, O_RDONLY) : -1;
+        bool bad = false, have_prev = false;
+        int32_t prevseek = -1;
+
+        if (runfd < 0 && run_hi > run_lo)
+        {
+            error = true;
+            goto ext_cleanup;
+        }
+        while (runfd >= 0 && ext_read_rec(runfd, rec, &bad))
+        {
+            const char *str = (const char *)(rec + 1);
+            if (rec->ref < 0 || rec->ref >= nref)
+            {
+                bad = true;
+                break;
+            }
+            /* as tempbuf_insert(): a unique tag once, case aside */
+            if (!(unique && have_prev && strcasecmp(str, prev) == 0))
+            {
+                struct tagfile_entry fe;
+                int length = rec->len;
+
+                prevseek = lseek(fd, 0, SEEK_CUR);
+                fe.tag_length = length;
+                fe.idx_id = unique ? -1 : rec->ref;
+                if ((fe.tag_length + sizeof(struct tagfile_entry))
+                    % TAGFILE_ENTRY_CHUNK_LENGTH)
+                {
+                    fe.tag_length += TAGFILE_ENTRY_CHUNK_LENGTH -
+                        ((fe.tag_length + sizeof(struct tagfile_entry))
+                         % TAGFILE_ENTRY_CHUNK_LENGTH);
+                }
+                if (write_tagfile_entry(fd, &fe) != sizeof(fe)
+                    || write(fd, str, length) != length)
+                {
+                    bad = true;
+                    break;
+                }
+                if (fe.tag_length - length > 0)
+                    write(fd, "XXXXXXXX", fe.tag_length - length);
+                tch.entry_count++;
+                memcpy(prev, str, rec->len);   /* len <= TAGCACHE_BUFSZ, ends in NUL */
+                have_prev = true;
+            }
+            if (newseek[rec->ref] >= 0)
+            {
+                bad = true;     /* two strings for one entry */
+                break;
+            }
+            newseek[rec->ref] = prevseek;
+            do_timed_yield();
+        }
+        if (runfd >= 0)
+        {
+            close(runfd);
+            ext_remove_run(run_lo);
+        }
+        if (bad)
+        {
+            error = true;
+            goto ext_cleanup_written;
+        }
+    }
+
+    /* 4. the master index entries */
+    masterfd = open_db_fd(TAGCACHE_FILE_MASTER, O_RDWR);
+    if (masterfd < 0)
+    {
+        masterfd = open_db_fd(TAGCACHE_FILE_MASTER,
+                              O_WRONLY | O_CREAT | O_TRUNC);
+        if (masterfd < 0)
+        {
+            error = true;
+            goto ext_cleanup_written;
+        }
+        memset(&tcmh, 0, sizeof(struct master_header));
+        tcmh.tch = *h;
+        tcmh.tch.entry_count = 0;
+        tcmh.tch.datasize = 0;
+        tcmh.dirty = true;
+        write_master_header(masterfd, &tcmh);
+        init = true;
+        masterfd_pos = lseek(masterfd, 0, SEEK_CUR);
+    }
+    else
+    {
+        if (read_master_header(masterfd, &tcmh) != sizeof(struct master_header)
+            || tcmh.tch.magic != TAGCACHE_MAGIC)
+        {
+            error = true;
+            goto ext_cleanup_written;
+        }
+        masterfd_pos = lseek(masterfd, tcmh.tch.entry_count
+                             * sizeof(struct index_entry), SEEK_CUR);
+        init = (masterfd_pos == ffilesize(masterfd));
+
+        lseek(masterfd, sizeof(struct master_header), SEEK_SET);
+        for (i = 0; i < tcmh.tch.entry_count && !error; )
+        {
+            int j, n = MIN(tcmh.tch.entry_count - i, IDX_BUF_DEPTH);
+            int loc = lseek(masterfd, 0, SEEK_CUR);
+
+            if (read_index_entries(masterfd, idxbuf, n)
+                != (ssize_t)sizeof(struct index_entry) * n)
+            {
+                error = true;
+                break;
+            }
+            for (j = 0; j < n; j++)
+            {
+                int32_t seek;
+                if (idxbuf[j].flag & FLAG_DELETED)
+                    continue;
+                if (unique)
+                {
+                    /* oldseek[] is in file order: find the string */
+                    long lo = 0, hi = nold;
+                    int32_t want = idxbuf[j].tag_seek[index_type];
+                    seek = -1;
+                    while (lo < hi)
+                    {
+                        long mid = (lo + hi) / 2;
+                        if (oldseek[mid] < want)
+                            lo = mid + 1;
+                        else
+                            hi = mid;
+                    }
+                    if (lo < nold && oldseek[lo] == want)
+                        seek = newseek[lo];
+                }
+                else
+                    seek = (i + j < nold) ? newseek[i + j] : -1;
+                if (seek < 0)
+                {
+                    logf("ext update error: %ld", i + j);
+                    error = true;
+                    break;
+                }
+                idxbuf[j].tag_seek[index_type] = seek;
+            }
+            lseek(masterfd, loc, SEEK_SET);
+            if (!error && write_index_entries(masterfd, idxbuf, n)
+                != (ssize_t)sizeof(struct index_entry) * n)
+                error = true;
+            i += n;
+            do_timed_yield();
+        }
+    }
+
+    lseek(masterfd, masterfd_pos, SEEK_SET);
+    for (i = 0; i < h->entry_count && !error; )
+    {
+        int j, n = MIN(h->entry_count - i, IDX_BUF_DEPTH);
+        int loc = lseek(masterfd, 0, SEEK_CUR);
+
+        if (init)
+            memset(idxbuf, 0, sizeof(struct index_entry) * IDX_BUF_DEPTH);
+        else
+        {
+            if (read_index_entries(masterfd, idxbuf, n)
+                != (ssize_t)sizeof(struct index_entry) * n)
+            {
+                error = true;
+                break;
+            }
+            lseek(masterfd, loc, SEEK_SET);
+        }
+        for (j = 0; j < n; j++)
+        {
+            int32_t seek = newseek[nold + i + j];
+            if (seek < 0)
+            {
+                error = true;
+                break;
+            }
+            idxbuf[j].tag_seek[index_type] = seek;
+        }
+        if (!error && write_index_entries(masterfd, idxbuf, n)
+            != (ssize_t)sizeof(struct index_entry) * n)
+            error = true;
+        i += n;
+        do_timed_yield();
+    }
+
+ext_cleanup_written:
+    tch.datasize = lseek(fd, 0, SEEK_END) - sizeof(struct tagcache_header);
+    lseek(fd, 0, SEEK_SET);
+    write_tagcache_header(fd, &tch);
+    if (index_type != tag_filename)
+        h->datasize += tch.datasize;
+ext_cleanup:
+    for (i = run_lo; i < run_hi; i++)
+        ext_remove_run(i);
+    if (fd >= 0)
+        close(fd);
+    if (masterfd >= 0)
+        close(masterfd);
+    return error ? -2 : 1;
+}
+#endif
+
 /**
  * Return values:
  *     > 0   success
  *    == 0   temporary failure
  *     < 0   fatal error
  */
-static int build_index(int index_type, struct tagcache_header *h, int tmpfd)
+static int NO_INLINE build_index(int index_type, struct tagcache_header *h, int tmpfd)
 {
     int i;
     struct tagcache_header tch;
@@ -3537,6 +4132,7 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
 {
     static long newlen[TAG_COUNT];
     static long needs[TAG_COUNT];
+    static long needs_ext[TAG_COUNT];
     struct master_header tcmh;
     struct tagcache_header tch;
     bool ready = tc_stat.ready;   /* the open helpers clear it on a miss */
@@ -3547,11 +4143,24 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
 
     memset(newlen, 0, sizeof(newlen));
     memset(needs, 0, sizeof(needs));
+    memset(needs_ext, 0, sizeof(needs_ext));
+    memset(tag_ext, 0, sizeof(tag_ext));
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+    /* simulator test: sort every index on the card */
+    fd = open_db_fd("database_ext.txt", O_RDONLY);
+    bool force_ext = fd >= 0;
+    if (fd >= 0)
+        close(fd);
+#endif
 
+    long nmaster = 0;
+    long card_need = 0;   /* bytes of the biggest index's run files */
+    long grow = 0;        /* what the index files grow by */
     fd = open_master_fd(&tcmh, false);
     if (fd >= 0)
     {
-        n += tcmh.tch.entry_count;
+        nmaster = tcmh.tch.entry_count;
+        n += nmaster;
         close(fd);
     }
 
@@ -3561,7 +4170,7 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         struct temp_file_entry entry;
 
         if (read(tmpfd, &entry, sizeof(entry)) != sizeof(entry))
-            break;   /* build_index() reports a damaged file */
+            return false;   /* damaged: leave the database as it is */
         for (t = 0; t < TAG_COUNT; t++)
         {
             if (!TAGCACHE_IS_SORTED(t))
@@ -3574,13 +4183,19 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
                 cost = sizeof(struct tempbuf_id_list);
             newlen[t] += cost;
         }
+        for (t = 0; t < TAG_COUNT; t++)
+        {
+            if (!TAGCACHE_IS_NUMERIC(t))
+                grow += entry.tag_length[t] + sizeof(struct tagfile_entry)
+                      + TAGFILE_ENTRY_CHUNK_LENGTH;
+        }
         lseek(tmpfd, entry.data_length, SEEK_CUR);
         do_timed_yield();
     }
 
     for (t = 0; t < TAG_COUNT; t++)
     {
-        long datasize = 0, need, strings;
+        long datasize = 0, kfile = 0, need, strings;
 
         /* only the sorted indexes use tempbuf (see build_index()) */
         if (!TAGCACHE_IS_SORTED(t))
@@ -3589,6 +4204,7 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         if (fd >= 0)
         {
             datasize = tch.datasize;
+            kfile = tch.entry_count;
             close(fd);
         }
 
@@ -3606,6 +4222,36 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         need += strings;
         needs[t] = need;
 
+        /* sorted on the card (build_index_ext()): the seek arrays, a few
+         * strings, and no more than EXT_RUN_MAX/2 runs to merge */
+        long nold = TAGCACHE_IS_UNIQUE(t) ? kfile : nmaster;
+        long nref = nold + h->entry_count;
+        long front = TAGCACHE_IS_UNIQUE(t)
+                   ? (long)ALIGN_UP(kfile * sizeof(int32_t), sizeof(long)) : 0;
+        long back = nref * (long)sizeof(int32_t) + TAGCACHE_BUFSZ
+                  + (long)sizeof(long) + (long)sizeof(struct ext_rec)
+                  + TAGCACHE_BUFSZ;
+        long ext = front + MAX((long)EXT_WORK_MIN, back);
+        long fillsz = (long)tempbuf_size - front;
+        long recs = datasize + newlen[t] + nref * (long)(sizeof(void *)
+                  + sizeof(struct ext_rec) + sizeof(long));
+        /* a run can end a record short of full: leave a margin */
+        if (fillsz < EXT_WORK_MIN
+            || recs / (fillsz - (long)(sizeof(struct ext_rec) + TAGCACHE_BUFSZ
+                                        + sizeof(void *) + sizeof(long)))
+               >= EXT_RUN_MAX / 2 - 2)
+            ext = LONG_MAX;
+        needs_ext[t] = ext;
+
+        tag_ext[t] = need > (long)tempbuf_size;
+        if (recs > card_need)
+            card_need = recs;
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+        if (force_ext)
+            tag_ext[t] = true;
+#endif
+        if (tag_ext[t])
+            need = ext;
         if (need > worst)
         {
             worst = need;
@@ -3613,6 +4259,26 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         }
     }
     tc_stat.ready = ready;
+
+    bool ext_any = false;
+    for (t = 0; t < TAG_COUNT; t++)
+        ext_any |= tag_ext[t];
+    (void)ext_any;
+#if !(CONFIG_PLATFORM & PLATFORM_HOSTED) && !defined(PLUGIN)
+    /* the runs and one merge output: twice an index's records. Short of
+     * room the sort would fail half way, with the database dirty. */
+    if (ext_any)
+    {
+        sector_t free_kib = 0;
+        long cluster = volume_get_cluster_size(IF_MV(0));
+        long room = 2 * card_need + grow
+                  + h->entry_count * (long)sizeof(struct index_entry)
+                  + (EXT_RUN_MAX / 2 + 2) * cluster;
+        volume_size(IF_MV(0,) NULL, &free_kib);
+        if ((long)free_kib < room / 1024 + 256)
+            worst = LONG_MAX;
+    }
+#endif
 
     fd = open_db_fd(TAGCACHE_FILE_COMMITMEM, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd >= 0)
@@ -3626,8 +4292,9 @@ static bool commit_fits(const struct tagcache_header *h, int tmpfd)
         {
             if (needs[t] == 0)
                 continue;
-            len = snprintf(buf, sizeof(buf), "tag %d %s: %ld\n",
-                           t, tags_str[t], needs[t]);
+            len = snprintf(buf, sizeof(buf), "tag %d %s: %ld card %ld%s\n",
+                           t, tags_str[t], needs[t], needs_ext[t],
+                           tag_ext[t] ? " *" : "");
             write(fd, buf, len);
         }
         close(fd);
@@ -3791,6 +4458,18 @@ static bool commit(void)
     }
 #endif
 
+#ifdef TC_SEEN_BITMAP
+    for (i = 0; i < TAG_COUNT; i++)
+    {
+        if (!tag_ext[i])
+            continue;
+        /* runs a power cut left behind */
+        for (int r = 0; r < EXT_RUN_MAX; r++)
+            ext_remove_run(r);
+        break;
+    }
+#endif
+
     /* Mark DB dirty so it will stay disabled if commit fails. */
     current_tcmh.dirty = true;
     update_master_header();
@@ -3808,9 +4487,23 @@ static bool commit(void)
             continue;
 
         tc_stat.commit_step++;
+#ifdef TC_SEEN_BITMAP
+        /* called from here, not from build_index(): both keep an index
+         * buffer on the small tagcache thread stack */
+        if (tag_ext[i])
+            ret = build_index_ext(i, &tch, tmpfd);
+        else
+#endif
         ret = build_index(i, &tch, tmpfd);
         if (ret <= 0)
         {
+#ifdef TC_SEEN_BITMAP
+            if (tag_ext[i])
+            {
+                for (int r = 0; r < EXT_RUN_MAX; r++)
+                    ext_remove_run(r);   /* whatever an error path left */
+            }
+#endif
             close(tmpfd);
             logf("tagcache failed init");
 #ifdef TC_SEEN_BITMAP
@@ -5534,7 +6227,19 @@ void do_tagcache_build(const char *path[])
     filenametag_fd = open_tag_fd(&header, tag_filename, false);
 #ifdef TC_SEEN_BITMAP
     if (filenametag_fd >= 0 && tc_stat.ready)
-        seen_alloc(current_tcmh.tch.entry_count);
+    {
+        /* the count on the card: current_tcmh is stale when the files
+         * were changed over USB, and every entry past its count would be
+         * taken for unseen and deleted (simulator, 2026-12-17) */
+        struct master_header mh;
+        int mfd = open_master_fd(&mh, false);
+        if (mfd >= 0)
+        {
+            seen_alloc(mh.tch.entry_count);
+            close(mfd);
+        }
+        tc_stat.ready = true;
+    }
 #endif
 
     cpu_boost(true);
