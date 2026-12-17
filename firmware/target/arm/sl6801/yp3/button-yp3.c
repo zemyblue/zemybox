@@ -65,6 +65,12 @@ static volatile bool center_ready;
 static volatile bool center_pending;
 #define CENTER_TAP_TICKS  2u
 static uint8_t center_tap;        /* ticks left of a latched tap */
+/* The press that powered the player on is still latched in PMU[0x31] when
+ * the driver starts (nothing read it during boot). Read together with its
+ * release later, it decoded as a tap: the main menu took it as OK and
+ * opened its first tile (the database). The first read after init only
+ * clears what is latched, and the key counts as up until a new press. */
+static bool center_boot_drain;
 
 
 KEYS_ICODE static uint8_t adc_key_id(uint32_t raw)
@@ -197,6 +203,11 @@ static void center_decode(void)
 {
     uint8_t keys = event_values[EVENT_KEYS];
     yp3_pmu_events30 |= event_values[EVENT_CHARGER];
+    if (center_boot_drain) {
+        center_boot_drain = false;
+        center_buttons = 0;
+        return;
+    }
 #ifdef YP3_DEV
     if (keys) {
         pmu31_raw[pmu31_n % ARRAYLEN(pmu31_raw)] = keys;
@@ -316,7 +327,8 @@ static void center_init(void)
         yp3_irq_install(CENTER_IRQ, center_irq);
         yp3_irq_priority(CENTER_IRQ, YP3_PRIO_LOWEST);
         center_ready = true;
-        center_pending = false;
+        center_boot_drain = true;
+        center_pending = true;  /* read and clear the boot press now */
     }
     restore_irq(oldlevel);
     if (armed)

@@ -30,6 +30,7 @@
 #   YP3_CACHE   download cache (default OUTDIR/cache)
 #   JOBS        parallel make jobs (default: the CPUs, at most 10)
 #   SOURCE_DATE_EPOCH  the build date (default: the commit's)
+#   YP3_EXTRA_DEFINES  more -D flags, e.g. -DYP3_BOOT_TIMING for a test build
 # The build reaches this tree through a short symlink, YP3_SRC_LINK
 # (default /tmp/yp3-src): from a long path the dependency step overflows
 # the kernel's limit on one shell argument. One build at a time per link.
@@ -106,7 +107,7 @@ cd "$B"
 [ -f Makefile ] || "$SRC/tools/configure" --no-ccache --compiler-prefix="$TCDIR/bin/arm-none-eabi-" \
     --target=yp3 --ram=1 --rbdir=/.rockbox --type=N >/dev/null
 mk() {
-    make EXTRA_DEFINES=-DYP3_RECOVERY_WATCHDOG POKITTO_UPSTREAM="$CACHE/pokitto" "$@"
+    make EXTRA_DEFINES="-DYP3_RECOVERY_WATCHDOG ${YP3_EXTRA_DEFINES:-}" POKITTO_UPSTREAM="$CACHE/pokitto" "$@"
 }
 # Generated headers first: in a parallel build some apps/ objects can
 # compile before lang.h exists.

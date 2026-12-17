@@ -22,6 +22,7 @@
 #include <stdbool.h>
 #include "string-extra.h"
 #include "config.h"
+#include "bootchart.h"
 #include "appevents.h"
 #include "menu.h"
 #include "root_menu.h"
@@ -1225,7 +1226,9 @@ void root_menu(void)
     int shortcut_origin = GO_TO_ROOT;
 
     push_current_activity(ACTIVITY_MAINMENU);
+    CHART(">root_menu_setup_screens");
     next_screen = root_menu_setup_screens();
+    CHART("<root_menu_setup_screens");
 #if defined(TAGCACHE_LOWMEM) && !defined(YP3_SL6801)
     /* auto update in the foreground, before any resumed playback */
     if (global_settings.tagcache_autoupdate)
@@ -1248,6 +1251,10 @@ void root_menu(void)
                 /* When we are in the main menu we want the hardware BACK
                  * button to be handled by HOST instead of rockbox */
                 ignore_back_button_stub(true);
+#ifdef YP3_BOOT_TIMING
+                CHART("main menu");
+                yp3_boot_write();
+#endif
 
                 next_screen = do_menu(&root_menu_, &selected, NULL, false);
 
