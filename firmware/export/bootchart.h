@@ -30,14 +30,6 @@
 #define CHART2(x,y) _logf("BC:%s%s,%d,%ld", (x), (y), __LINE__, current_tick)
 #define CHART(x) CHART2(x,"")
 
-#elif defined(YP3_BOOT_TIMING)
-/* YP3 test builds: the CHART() points with their tick, written to
- * /.rockbox/boottime.txt when the main menu first shows (apps/main.c) */
-void yp3_boot_mark(const char *what, const char *extra);
-void yp3_boot_write(void);
-#define CHART2(x,y) yp3_boot_mark((x), (y))
-#define CHART(x) yp3_boot_mark((x), NULL)
-
 #else /* !DO_BOOTCHART */
 
 #define CHART2(x,y)
