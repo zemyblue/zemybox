@@ -51,6 +51,11 @@ void playback_release_aa_slot(int slot);
 char* wps_default_skin(enum screen_type screen);
 char* default_radio_skin(enum screen_type screen);
 static bool skins_initialised = false;
+#ifdef YP3_SL6801
+/* The WPS skin is left out of the boot (1.3 s before the main menu showed)
+ * and loaded by skin_load_deferred() once the menu is up */
+static bool wps_deferred = false;
+#endif
 
 struct gui_skin_helper {
     void (*process)(enum screen_type screen, struct wps_data *data, bool preprocess);
@@ -201,8 +206,18 @@ void settings_apply_skins(void)
         {
             gui_skin_reset(&skins[i][j]);
             skins[i][j].gui_wps.display = &screens[j];
-            if (skin_helpers[i]->load_on_boot)
+            bool load = skin_helpers[i]->load_on_boot;
+#ifdef YP3_SL6801
+            if (i == WPS && first_run)
+            {
+                load = false;
+                wps_deferred = true;
+            }
+#endif
+            if (load)
+            {
                 skin_get_gwps(i, j);
+            }
         }
     }
 
@@ -352,6 +367,20 @@ struct gui_wps *skin_get_gwps(enum skinnable_screens skin, enum screen_type scre
     }
     return &skins[skin][screen].gui_wps;
 }
+
+#ifdef YP3_SL6801
+/* Load the WPS skin left out at boot. Called from the main menu once it is
+ * drawn, and before any other screen opens. Not while playing: the skin is
+ * parsed in the codec's arena, so it waits for the next call. Tried once. */
+void skin_load_deferred(void)
+{
+    if (!wps_deferred || audio_status())
+        return;
+    wps_deferred = false;
+    FOR_NB_SCREENS(i)
+        skin_get_gwps(WPS, i);
+}
+#endif
 
 /* This is called to find out if we the screen needs a full update.
  * if true you MUST do a full update as the next call will return false */

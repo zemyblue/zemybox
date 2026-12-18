@@ -71,6 +71,9 @@ void skin_backdrop_set_buffer(int backdrop_id, struct skin_viewport *svp);
 int skin_wait_for_action(enum skinnable_screens skin, int context, int timeout);
 
 struct gui_wps *skin_get_gwps(enum skinnable_screens skin, enum screen_type screen);
+#ifdef YP3_SL6801
+void skin_load_deferred(void);
+#endif
 void gui_sync_skin_init(void);
 
 bool skin_do_full_update(enum skinnable_screens skin, enum screen_type screen);

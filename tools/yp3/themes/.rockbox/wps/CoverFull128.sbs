@@ -48,8 +48,10 @@
 %s%?Lt<%Lt|>
 
 #One main menu item in a 42x48 cell: the icon, then its name (yellow when
-#selected)
+#selected). %?LI<...> picks branch n for icon n (1..29); icon 0 (Audio) and
+#anything out of range take the last branch. One level instead of ten
+#nested %?if: the nesting made this file slow to parse at boot.
 %Vl(tile,5,1,32,32,-)%Vb(000000)
-%?if(%LI,=,29)<%xd(G,1)|%?if(%LI,=,0)<%xd(G,2)|%?if(%LI,=,25)<%xd(G,3)|%?if(%LI,=,20)<%xd(G,4)|%?if(%LI,=,21)<%xd(G,5)|%?if(%LI,=,28)<%xd(G,6)|%?if(%LI,=,2)<%xd(G,7)|%?if(%LI,=,9)<%xd(G,8)|%?if(%LI,=,24)<%xd(G,9)|%?if(%LI,=,18)<%xd(G,10)|>>>>>>>>>>
+%?LI<|%xd(G,7)|||||||%xd(G,8)|||||||||%xd(G,10)||%xd(G,4)|%xd(G,5)|||%xd(G,9)|%xd(G,3)|||%xd(G,6)|%xd(G,1)|%xd(G,2)>
 %Vl(tile,0,34,42,14,1)%Vf(ffffff)%Vb(000000)
-%?Lc<%Vs(color,ffd200)|>%ac%s%?if(%LI,=,29)<파일|%?if(%LI,=,0)<음악|%?if(%LI,=,25)<재생|%?if(%LI,=,20)<설정|%?if(%LI,=,21)<녹음|%?if(%LI,=,28)<라디오|%?if(%LI,=,2)<목록|%?if(%LI,=,9)<도구|%?if(%LI,=,24)<시스템|%?if(%LI,=,18)<연결|>>>>>>>>>>
+%?Lc<%Vs(color,ffd200)|>%ac%s%?LI<|목록|||||||도구|||||||||연결||설정|녹음|||시스템|재생|||라디오|파일|음악>

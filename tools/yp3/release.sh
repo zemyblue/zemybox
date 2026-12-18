@@ -30,7 +30,7 @@
 #   YP3_CACHE   download cache (default OUTDIR/cache)
 #   JOBS        parallel make jobs (default: the CPUs, at most 10)
 #   SOURCE_DATE_EPOCH  the build date (default: the commit's)
-#   YP3_EXTRA_DEFINES  more -D flags, e.g. -DYP3_BOOT_TIMING for a test build
+#   YP3_EXTRA_DEFINES  more -D flags, for a test build
 # The build reaches this tree through a short symlink, YP3_SRC_LINK
 # (default /tmp/yp3-src): from a long path the dependency step overflows
 # the kernel's limit on one shell argument. One build at a time per link.

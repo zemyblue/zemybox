@@ -22,7 +22,6 @@
 #include <stdbool.h>
 #include "string-extra.h"
 #include "config.h"
-#include "bootchart.h"
 #include "appevents.h"
 #include "menu.h"
 #include "root_menu.h"
@@ -59,6 +58,7 @@
 #include "recording.h"
 #endif
 #include "wps.h"
+#include "skin_engine/skin_engine.h"
 #include "bookmark.h"
 #include "playlist.h"
 #include "playlist_viewer.h"
@@ -950,6 +950,16 @@ static int item_callback(int action,
                          struct gui_synclist *this_list)
 {
     (void)this_list;
+#ifdef YP3_SL6801
+    /* the main menu is drawn: now load the WPS skin left out at boot.
+     * Not on ACTION_ENTER_MENUITEM: init_menu_lists() calls back with it
+     * before the menu is drawn (the screen stayed black for the load). */
+    if (this_item == &root_menu_ && action != ACTION_REQUEST_MENUITEM &&
+        action != ACTION_ENTER_MENUITEM)
+    {
+        skin_load_deferred();
+    }
+#endif
     switch (action)
     {
         case ACTION_TREE_STOP:
@@ -1226,9 +1236,7 @@ void root_menu(void)
     int shortcut_origin = GO_TO_ROOT;
 
     push_current_activity(ACTIVITY_MAINMENU);
-    CHART(">root_menu_setup_screens");
     next_screen = root_menu_setup_screens();
-    CHART("<root_menu_setup_screens");
 #if defined(TAGCACHE_LOWMEM) && !defined(YP3_SL6801)
     /* auto update in the foreground, before any resumed playback */
     if (global_settings.tagcache_autoupdate)
@@ -1239,6 +1247,13 @@ void root_menu(void)
 
     while (true)
     {
+#ifdef YP3_SL6801
+        /* another screen first (start in the previous screen or the WPS):
+         * load the WPS skin before it, while nothing plays yet */
+        if (next_screen != GO_TO_ROOT && next_screen != MENU_ATTACHED_USB &&
+            next_screen != MENU_SELECTED_EXIT)
+            skin_load_deferred();
+#endif
         switch (next_screen)
         {
             case MENU_ATTACHED_USB:
@@ -1251,10 +1266,6 @@ void root_menu(void)
                 /* When we are in the main menu we want the hardware BACK
                  * button to be handled by HOST instead of rockbox */
                 ignore_back_button_stub(true);
-#ifdef YP3_BOOT_TIMING
-                CHART("main menu");
-                yp3_boot_write();
-#endif
 
                 next_screen = do_menu(&root_menu_, &selected, NULL, false);
 

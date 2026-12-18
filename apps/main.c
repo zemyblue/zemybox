@@ -168,39 +168,6 @@
 // #define AUTOROCK_ARG "/jpegs/sample.jpg"
 
 static void init(void);
-
-#ifdef YP3_BOOT_TIMING
-static struct { const char *what, *extra; long tick; } boot_marks[64];
-static int boot_nmarks;
-
-void yp3_boot_mark(const char *what, const char *extra)
-{
-    if (boot_nmarks < (int)ARRAYLEN(boot_marks)) {
-        boot_marks[boot_nmarks].what = what;
-        boot_marks[boot_nmarks].extra = extra;
-        boot_marks[boot_nmarks].tick = current_tick;
-        boot_nmarks++;
-    }
-}
-
-/* Once, when the main menu first shows: appended, one block per boot */
-void yp3_boot_write(void)
-{
-    static bool written;
-    if (written)
-        return;
-    written = true;
-    int fd = open(ROCKBOX_DIR "/boottime.txt", O_CREAT|O_WRONLY|O_APPEND, 0666);
-    if (fd < 0)
-        return;
-    fdprintf(fd, "--- boot, ms since the kernel started (HZ %d)\n", HZ);
-    for (int i = 0; i < boot_nmarks; i++)
-        fdprintf(fd, "%6ld %s%s\n", boot_marks[i].tick * 1000 / HZ,
-                 boot_marks[i].what,
-                 boot_marks[i].extra ? boot_marks[i].extra : "");
-    close(fd);
-}
-#endif
 /* main(), and various functions called by main() and init() may be
  * be INIT_ATTR. These functions must not be called after the final call
  * to root_menu() at the end of main()
@@ -223,10 +190,8 @@ int main(void)
         screens[i].clear_display();
         screens[i].update();
     }
-    CHART(">list_init+tree_init");
     list_init();
     tree_init();
-    CHART("<list_init+tree_init");
 #if defined(HAVE_DEVICEDATA) && !defined(BOOTLOADER) /* SIMULATOR */
     verify_device_data();
 #endif
@@ -247,9 +212,7 @@ int main(void)
 #endif
 
 #if !defined(BOOTLOADER)
-    CHART(">allocate_playback_log");
     allocate_playback_log();
-    CHART("<allocate_playback_log");
     if (!file_exists(ROCKBOX_DIR"/playername.txt"))
     {
         int fd = open(ROCKBOX_DIR"/playername.txt", O_CREAT|O_WRONLY|O_TRUNC, 0666);
@@ -477,9 +440,7 @@ static void init(void)
     FOR_NB_SCREENS(i)
         global_status.font_id[i] = FONT_SYSFIXED;
     font_init();
-    CHART(">show_logo_boot");
     show_logo_boot();
-    CHART("<show_logo_boot");
     button_init();
     powermgmt_init();
     backlight_init();
