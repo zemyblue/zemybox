@@ -545,6 +545,14 @@ void system_reboot(void)
     pmu_lock_final();
     disable_irq();
     pmu_clear_recovery_reason();
+    /* PMU[0x00] bits 7:6 back from RUN (yp3_board_setup) to 0, as power_off
+     * and rockslop's reset do: they survive the reset, and the next boot's
+     * early entry refuses PMU[0x00] other than 0x08/0x09
+     * (recovery-flags-yp3.c), so the stock loader got nothing to start and
+     * the player stayed dark at every power-on until a reflash (2026-12-20,
+     * a reboot from the no-card notice). */
+    if (yp3_pmu_read(PMU_REG_00, PMU_POLLS, &v))
+        yp3_pmu_write(PMU_REG_00, v & ~PMU00_STATE_MASK, PMU_POLLS);
     if (yp3_pmu_read(PMU_REG_RESET, PMU_POLLS, &v))
         yp3_pmu_write(PMU_REG_RESET, v | PMU20_RESET_REQUEST, PMU_POLLS);
     yp3_recovery_park();          /* reset takes effect; else watchdog */

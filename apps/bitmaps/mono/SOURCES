@@ -1,4 +1,8 @@
 default_icons.bmp
+#ifdef YP3_SL6801
+/* apps/main.c: no SD card at power-on */
+yp3_nocard.bmp
+#endif
 
 #if (CONFIG_PLATFORM & PLATFORM_HOSTED) && defined(__APPLE__)
 osx_dummy.bmp

@@ -168,6 +168,56 @@
 // #define AUTOROCK_ARG "/jpegs/sample.jpg"
 
 static void init(void);
+
+#if defined(YP3_SL6801) && !defined(SIMULATOR)
+#include "bitmaps/yp3_nocard.h"
+/* No card at power-on: the Korean font and everything else is on the card,
+ * so a notice drawn into the firmware (tools/yp3/nocard_bitmap.py) asks for
+ * one. A press restarts: the card driver does not pick up a card put in
+ * later. It waits for that press with no time limit. */
+#define YP3_NOCARD_Y          8     /* nocard_bitmap.py BITMAP_Y */
+#define YP3_NOCARD_TEXT_Y     148   /* nocard_bitmap.py TEXT_Y */
+
+static void yp3_no_card(int rc)
+{
+    char buf[32];
+    int w, h;
+    bool released = false;
+
+    /* init() boosted the CPU (cpu_boost(true) before storage_init()) and
+     * unboosts only at its end; the notice may wait here a long time */
+    cpu_boost(false);
+
+    lcd_set_foreground(LCD_WHITE);
+    lcd_set_background(LCD_BLACK);
+    lcd_clear_display();
+    lcd_mono_bitmap(yp3_nocard, 0, YP3_NOCARD_Y,
+                    BMPWIDTH_yp3_nocard, BMPHEIGHT_yp3_nocard);
+    snprintf(buf, sizeof(buf), "No SD card (%d)", rc);
+    lcd_getstringsize(buf, &w, &h);
+    lcd_putsxy((LCD_WIDTH - w) / 2, YP3_NOCARD_TEXT_Y, buf);
+    lcd_update();
+
+    while (true)
+    {
+        backlight_on();
+        long btn = button_get_w_tmo(HZ/2);
+        if (!released)
+        {
+            /* the centre press that powered the player on: wait until
+             * every key is up, then drop what it queued */
+            if (button_status() == BUTTON_NONE)
+            {
+                released = true;
+                button_clear_queue();
+            }
+            continue;
+        }
+        if (btn != BUTTON_NONE && !(btn & SYS_EVENT) && (btn & BUTTON_REL))
+            system_reboot();
+    }
+}
+#endif /* YP3_SL6801 */
 /* main(), and various functions called by main() and init() may be
  * be INIT_ATTR. These functions must not be called after the final call
  * to root_menu() at the end of main()
@@ -628,6 +678,9 @@ static void init(void)
     CHART("<storage_init");
     if(rc)
     {
+#if defined(YP3_SL6801) && !defined(SIMULATOR)
+        yp3_no_card(rc);
+#endif
         lcd_clear_display();
         lcd_putsf(0, 1, "ATA error: %d", rc);
         lcd_puts(0, 3, "Press button to debug");
