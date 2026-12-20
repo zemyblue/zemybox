@@ -1684,13 +1684,10 @@ const struct settings_list settings[] = {
     SYSTEM_STATUS_TEXT_SETTING(0, browse_last_folder, "last folder", "/", NULL, NULL),
     OFFON_SETTING(0, keep_directory, LANG_KEEP_DIRECTORY, false, "keep directory", NULL),
 
-#ifdef YP3_SL6801
-    /* music build: folders and music only (covers sit in the tags or as .bmp
-     * beside the tracks, and stay out of the list) */
-    CHOICE_SETTING(0, dirfilter, LANG_FILTER, SHOW_MUSIC, "show files",
-#else
+    /* YP3: supported files, as other targets (user, 2026-12-20; was music
+     * only): the card's viewers.config names only viewers on the card, so
+     * what is listed opens; videos also have the main menu's Video tile */
     CHOICE_SETTING(0, dirfilter, LANG_FILTER, SHOW_SUPPORTED, "show files",
-#endif
                    "all,supported,music,playlists", NULL, 4, ID2P(LANG_ALL),
                    ID2P(LANG_FILTER_SUPPORTED), ID2P(LANG_FILTER_MUSIC),
                    ID2P(LANG_PLAYLISTS)),

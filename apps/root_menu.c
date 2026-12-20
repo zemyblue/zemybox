@@ -113,6 +113,9 @@ static void rootmenu_track_changed_callback(unsigned short id, void* param)
     struct mp3entry *id3 = ((struct track_event *)param)->id3;
     strmemccpy(current_track_path, id3->path, MAX_PATH);
 }
+#ifdef YP3_SL6801
+#define YP3_VIDEO_DIR "/Videos/"  /* the ending / opens it, not selects it */
+#endif
 static int browser(void* param)
 {
     int ret_val;
@@ -120,6 +123,7 @@ static int browser(void* param)
     struct tree_context* tc = tree_get_context();
 #endif
     int filter = SHOW_SUPPORTED;
+    unsigned browse_flags = 0;
     char folder[MAX_PATH] = "/";
     /* stuff needed to remember position in file browser */
     /*static char last_folder[MAX_PATH] = "/"*/
@@ -176,6 +180,20 @@ static int browser(void* param)
             }
             push_current_activity(ACTIVITY_FILEBROWSER);
         break;
+#ifdef YP3_SL6801
+        case GO_TO_VIDEOBROWSER:
+            /* The Video tile: the file browser in /Videos (the whole card if
+             * there is no such folder); a video opens in the video player
+             * (viewers.config). The file browser's last folder is kept.
+             * Only videos and folders (user, 2026-12-20), not the music
+             * build's "music only" filter, which hides them. */
+            filter = SHOW_VIDEO;
+            browse_flags = BROWSE_DIRFILTER;
+            if (dir_exists(YP3_VIDEO_DIR))
+                strcpy(folder, YP3_VIDEO_DIR);
+            push_current_activity(ACTIVITY_FILEBROWSER);
+        break;
+#endif
 #ifdef HAVE_TAGCACHE
         case GO_TO_DBBROWSER:
             if (!tagcache_is_usable())
@@ -354,6 +372,7 @@ static int browser(void* param)
 
     struct browse_context browse = {
         .dirfilter = filter,
+        .flags = browse_flags,
         .icon = Icon_NOICON,
         .root = folder,
     };
@@ -718,6 +737,9 @@ static const struct root_items items[] = {
     [GO_TO_PLAYLIST_VIEWER] = { playlist_view, NULL, &playlist_options },
     [GO_TO_SYSTEM_SCREEN] = { miscscrn, &info_menu, &system_menu },
     [GO_TO_SHORTCUTMENU] = { do_shortcut_menu, NULL, NULL },
+#ifdef YP3_SL6801
+    [GO_TO_VIDEOBROWSER] =  { browser, (void*)GO_TO_VIDEOBROWSER, &file_menu},
+#endif
 
 };
 #define NUM_ITEMS (int)(sizeof(items)/sizeof(*items))
@@ -748,6 +770,12 @@ MENUITEM_RETURNVALUE(db_browser, ID2P(LANG_TAGCACHE), GO_TO_DBBROWSER,
 #endif
 MENUITEM_RETURNVALUE(rocks_browser, ID2P(LANG_PLUGINS), GO_TO_BROWSEPLUGINS,
                         NULL, Icon_Plugin);
+#ifdef YP3_SL6801
+/* Icon_Display_menu is free in the main menu: CoverFull128.sbs draws the
+ * video tile for it */
+MENUITEM_RETURNVALUE(video_item, ID2P(LANG_YP3_VIDEOS), GO_TO_VIDEOBROWSER,
+                        NULL, Icon_Display_menu);
+#endif
 
 static char *get_wps_item_name(int selected_item, void * data,
                                char *buffer, size_t buffer_len)
@@ -811,6 +839,9 @@ static struct menu_table menu_table[] = {
     /* Order here represents the default ordering */
     { "bookmarks", &bookmarks },
     { "files", &file_browser },
+#ifdef YP3_SL6801
+    { "videos", &video_item },
+#endif
 #ifdef HAVE_TAGCACHE
     { "database", &db_browser },
 #endif
@@ -917,14 +948,16 @@ void root_menu_set_default(void* setting, void* defaultval)
     root_menu_.callback_and_desc = &root_menu_desc;
 
 #ifdef YP3_SL6801
-    /* The music build's main menu, a 3x3 grid in its theme: no file browser
-     * (the database finds the music; "files" can be put back in the main menu
-     * settings), System is under Settings, Bluetooth on the main menu. No
-     * bookmarks or shortcuts either: they show only once some exist, and
-     * then as a 9th tile with no icon past Settings */
+    /* The music build's main menu, a 3x3 grid in its theme that scrolls a
+     * row at a time past nine items (gui/list.c): music, playback,
+     * playlists / files, videos, radio / recording, Bluetooth, settings /
+     * plugins (user, 2026-12-20). System is under Settings. No bookmarks or
+     * shortcuts: they show only once some exist, as a tile with no icon */
     static const struct menu_item_ex * const yp3_default[] = {
-        &db_browser, &wps_item, &playlists, &fm, &rec,
-        &rocks_browser, &bt_item, &menu_,
+        &db_browser, &wps_item, &playlists,
+        &file_browser, &video_item, &fm,
+        &rec, &bt_item, &menu_,
+        &rocks_browser,
     };
     for (i=0; i<ARRAYLEN(yp3_default); i++)
         root_menu__[i] = (struct menu_item_ex *)yp3_default[i];

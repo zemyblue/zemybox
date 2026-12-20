@@ -63,7 +63,10 @@ enum {
     GO_TO_PLAYLISTS_SCREEN,
     GO_TO_PLAYLIST_VIEWER,
     GO_TO_SYSTEM_SCREEN,
-    GO_TO_SHORTCUTMENU
+    GO_TO_SHORTCUTMENU,
+#ifdef YP3_SL6801
+    GO_TO_VIDEOBROWSER,  /* the file browser, opened in /Videos */
+#endif
 };
 #ifndef PLUGIN
 extern struct menu_item_ex root_menu_;

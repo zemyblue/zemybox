@@ -25,12 +25,10 @@ rocks/apps/windows_lnk
 rocks/viewers/chip8
 rocks/viewers/credits
 rocks/viewers/frotz
-rocks/viewers/imageviewer
 rocks/viewers/lastfm_scrobbler_viewer
 rocks/viewers/shopper
 rocks/viewers/speedread
 rocks/viewers/vbrfix
-rocks/viewers/videoplayer
 rocks/viewers/wav2wv
 rocks/viewers/wavview
 rocks/demos/amigademo
