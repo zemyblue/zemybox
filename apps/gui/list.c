@@ -261,6 +261,29 @@ static void gui_list_put_selection_on_screen(struct gui_synclist * gui_list,
     const int scroll_limit_up   = (nb_lines < gui_list->selected_size+2 ? 0:1);
     const int scroll_limit_down = (scroll_limit_up+gui_list->selected_size);
 
+#ifdef YP3_SL6801
+    /* A list the theme draws as a grid (the main menu, more items than
+     * cells): scroll whole rows, so the items keep their columns. Going
+     * down past the last full row shows one more row (user, 2026-12-20). */
+    int cols = skinlist_get_columns(screen, gui_list);
+    if (cols > 1 && nb_lines >= cols)
+    {
+        int rows = nb_lines / cols;
+        int total_rows = (gui_list->nb_items + cols - 1) / cols;
+        int sel_row = gui_list->selected_item / cols;
+        int start_row = gui_list->start_item[screen] / cols;
+        if (sel_row < start_row)
+            start_row = sel_row;
+        else if (sel_row >= start_row + rows)
+            start_row = sel_row - rows + 1;
+        if (start_row > total_rows - rows)
+            start_row = total_rows - rows;
+        if (start_row < 0)
+            start_row = 0;
+        gui_list->start_item[screen] = start_row * cols;
+        return;
+    }
+#endif
     if (gui_list->selected_size >= nb_lines)
     {
         new_start_item = gui_list->selected_item;
@@ -686,6 +709,9 @@ bool gui_synclist_do_button(struct gui_synclist * lists, int *actionptr)
             int item = lists->selected_item + step;
             if (step == 1 || step == -1)    /* left/right wrap around */
                 item = (item + lists->nb_items) % lists->nb_items;
+            else if (step > 0 && item >= lists->nb_items &&
+                     lists->selected_item / cols < (lists->nb_items - 1) / cols)
+                item = lists->nb_items - 1; /* down into a part-filled row */
             if (item >= 0 && item < lists->nb_items)  /* no row: stay */
             {
                 gui_synclist_select_item(lists, item);

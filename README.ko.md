@@ -9,13 +9,36 @@ YP3(SL6801 칩, 128×160 화면) 음악 플레이어를 위한 음악 전용 펌
 
 ## 무엇이 다른가
 
-- 3×3 아이콘 메인 메뉴(음악, 재생, 목록, 라디오, 녹음, 도구, 연결, 설정)와
-  CoverFull128 테마, 한국어 기본 언어(Galmuri11 글꼴)
+- 아이콘 메인 메뉴(음악, 재생, 목록, 파일, 영상, 라디오, 녹음, 연결, 설정,
+  도구, 아홉 칸을 넘으면 한 줄씩 밀려 올라감)와 CoverFull128 테마,
+  한국어 기본 언어(Galmuri11 글꼴)
 - 녹음 메뉴(녹음 시작, 녹음 목록, 고음질/일반 음질, 소리 감지 녹음)와
   전용 녹음 화면, 멈출 때 저장 확인
 - 데이터베이스는 설정 › 데이터베이스에서만 갱신(부팅·USB 뒤 자동 갱신 없음)
 - 꺼진 화면에서 누른 첫 버튼은 화면만 켬
 - 음량 막대, 키보드 없는 FM 프리셋, 작은 카드 구성(게임·데모 제외)
+- 동영상 플레이어(메인 메뉴 › 영상)와 사진 뷰어
+
+## 재생할 수 있는 파일
+
+| | 형식 |
+|---|---|
+| 음악 | MP3, MP2, AAC(M4A), Ogg Vorbis, Opus, WMA, FLAC, ALAC, WAV, AIFF, APE, WavPack, TTA, Shorten, Speex, AC-3, ATRAC3, AU, 게임기 음악 SPC·AY·GBS·MOD |
+| 재생 목록 | M3U, M3U8, CUE |
+| 영상 | AVI, MKV, MP4, MOV 안의 MJPEG(baseline) 또는 MPEG-1/2(160×128까지) 그림과 MP2, PCM, IMA ADPCM 소리 |
+| 자막 | 영상과 이름이 같은 `.srt`, `.vtt`를 옆에 두기, MKV 안의 SRT·ASS·WebVTT |
+| 사진 | JPEG, PNG, GIF, BMP, PPM |
+| 글 | TXT, MD, NFO(EPUB 책은 먼저 TXT로 바꾸기), LRC 가사 |
+
+휴대폰·유튜브 영상은 대부분 H.264, H.265, VP9 그림에 AAC 소리라서 바꿔야
+합니다. ffmpeg로 이렇게 바꿉니다(도구 저장소의 `scripts/video_yp3.sh`와 같음).
+
+```
+ffmpeg -i IN.mp4 -vf "scale=160:128:force_original_aspect_ratio=decrease,pad=160:128:(ow-iw)/2:(oh-ih)/2,fps=15,format=yuvj420p" \
+    -c:v mjpeg -q:v 5 -c:a mp2 -b:a 160k -ar 44100 -ac 2 OUT.avi
+```
+
+1분에 4MB 정도입니다. 영상은 카드의 `/Videos` 폴더에 넣습니다.
 
 ## 빌드와 설치
 

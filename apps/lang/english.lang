@@ -17946,3 +17946,20 @@
     yp3: "New songs not added: not enough memory"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_YP3_VIDEOS
+  desc: yp3 main menu: the file browser opened in the Videos folder
+  user: core
+  <source>
+    *: none
+    yp3: "Videos"
+  </source>
+  <dest>
+    *: none
+    yp3: "Videos"
+  </dest>
+  <voice>
+    *: none
+    yp3: "Videos"
+  </voice>
+</phrase>

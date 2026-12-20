@@ -624,6 +624,17 @@ bool filetype_supported(int attr)
     return find_attr(attr) >= 0;
 }
 
+#ifdef YP3_SL6801
+#define YP3_VIDEO_PLUGIN "viewers/videoplayer"
+/* A file viewers.config opens in the video player (avi, mkv, mp4..): what
+ * the main menu's Video tile lists (user, 2026-12-20) */
+bool filetype_is_video(int attr)
+{
+    int index = filetype_get_plugin_index(attr);
+    return index >= 0 && !strcmp(filetypes[index].plugin, YP3_VIDEO_PLUGIN);
+}
+#endif
+
 /**** Open With Screen ****/
 struct cb_data {
     const char *current_file;

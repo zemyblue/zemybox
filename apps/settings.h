@@ -157,6 +157,12 @@ enum
  *       Any new rockbox browse filter modes (accessible through the menu)
  *       must be added after NUM_FILTER_MODES. */
 enum { SHOW_ALL, SHOW_SUPPORTED, SHOW_MUSIC, SHOW_PLAYLIST, SHOW_ID3DB,
+#ifdef YP3_SL6801
+       /* the main menu's Video tile: files the video player opens. Before
+        * NUM_FILTER_MODES: browsed like the file browser, not a picker (not
+        * a setting: "show files" names its own five) */
+       SHOW_VIDEO,
+#endif
        NUM_FILTER_MODES,
        SHOW_WPS, SHOW_RWPS, SHOW_FMS, SHOW_RFMS, SHOW_SBS, SHOW_RSBS, SHOW_FMR, SHOW_CFG,
        SHOW_LNG, SHOW_MOD, SHOW_FONT, SHOW_PLUGINS, SHOW_M3U};

@@ -17892,3 +17892,20 @@
     yp3: "메모리가 부족해 새 곡을 추가하지 못했습니다"
   </voice>
 </phrase>
+<phrase>
+  id: LANG_YP3_VIDEOS
+  desc: yp3 main menu: the file browser opened in the Videos folder
+  user: core
+  <source>
+    *: none
+    yp3: "Videos"
+  </source>
+  <dest>
+    *: none
+    yp3: "동영상"
+  </dest>
+  <voice>
+    *: none
+    yp3: "동영상"
+  </voice>
+</phrase>

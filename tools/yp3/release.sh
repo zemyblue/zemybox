@@ -192,6 +192,13 @@ for p in $(grep -v '^#' "$SRC/tools/yp3/card-drop.txt" 2>/dev/null); do
     esac
 done
 set +f
+# viewers.config names only viewers still on the card (user, 2026-12-20): the
+# file browser's "supported files" lists a file only if it opens.
+V="$C/.rockbox/viewers.config"
+while IFS= read -r line; do
+    [ -f "$C/.rockbox/rocks/$(echo "$line" | cut -d, -f2).rock" ] && echo "$line"
+done < "$V" > "$V.new"
+mv "$V.new" "$V"
 # No folder for what is not there (user, 2026-12-06): a game's or app's data
 # folder (.picross for picross) goes with its plugin, then every folder left
 # empty under rocks (demos, games) so the Tools menu lists only what runs.

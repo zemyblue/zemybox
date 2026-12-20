@@ -72,6 +72,10 @@ char* filetype_get_plugin(int attr, char *buffer, size_t buffer_len);
 
 /* returns true if the attr is supported */
 bool  filetype_supported(int attr);
+#ifdef YP3_SL6801
+/* Does the video player open it? */
+bool  filetype_is_video(int attr);
+#endif
 
 /* List avialable viewers and start selected plugin with current_file as argument */
 int filetype_list_viewers(const char* current_file);
