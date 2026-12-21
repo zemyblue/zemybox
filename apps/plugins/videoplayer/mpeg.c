@@ -210,16 +210,6 @@ static void start_picture(void)
             return;
         }
     }
-#ifdef VIDEO_STATS
-    if (!skip)
-    {
-        static int told;
-        if (told++ < 5)
-            stats_note("mpeg noframe type=%d used=%d%d%d shown=%d",
-                       type, frames[0].used, frames[1].used, frames[2].used,
-                       shown ? (int)(shown - frames) : -1);
-    }
-#endif
     /* nothing will be written there */
     mpeg2_set_buf(dec, fake_yuv, NULL);
 }

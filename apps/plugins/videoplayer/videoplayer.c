@@ -135,99 +135,31 @@ static struct {
 static uint8_t *mem[MEM_AREAS];
 static size_t mem_left[MEM_AREAS];
 
-#ifdef VIDEO_STATS
-/* a fence after each piece, looked at every turn of the play loop: who
- * wrote past its end (a mosaic at a cue change, YP3 test 2026-12-21) */
-#define GUARD_WORDS 2
-#define GUARD_MAX 32
-#define GUARD_VALUE 0xa55a5aa5u
-static struct { uint32_t *fence; void *ptr; size_t size; } guards[GUARD_MAX];
-static int nguards;
-static bool guard_told;
-#else
-#define GUARD_WORDS 0
-#endif
-
 void *player_alloc(size_t size)
 {
     size = ALIGN_UP(size, 4);
-    size_t need = size + GUARD_WORDS * 4;
     /* best fit: the smallest area it fits, so the small pieces fill the
        small areas and the big one keeps room for the third picture (first
        fit put one in the big one on the YP3: two pictures, a B video at a
        third of its rate, stats14 2026-12-21) */
     int best = -1;
     for (int i = 0; i < MEM_AREAS; i++)
-        if (mem_left[i] >= need && (best < 0 || mem_left[i] < mem_left[best]))
+        if (mem_left[i] >= size && (best < 0 || mem_left[i] < mem_left[best]))
             best = i;
     if (best < 0)
         return NULL;
     int i = best;
     void *ptr = mem[i];
-    mem[i] += need;
-    mem_left[i] -= need;
-#ifdef VIDEO_STATS
-    uint32_t *fence = (uint32_t *)((uint8_t *)ptr + size);
-    for (int k = 0; k < GUARD_WORDS; k++)
-        fence[k] = GUARD_VALUE;
-    if (nguards < GUARD_MAX)
-    {
-        guards[nguards].fence = fence;
-        guards[nguards].ptr = ptr;
-        guards[nguards].size = size;
-        nguards++;
-    }
-#endif
+    mem[i] += size;
+    mem_left[i] -= size;
     return ptr;
 }
-
-#ifdef VIDEO_STATS
-static void guard_check(const char *where, uint32_t ms)
-{
-    if (guard_told)
-        return;
-    for (int i = 0; i < nguards; i++)
-        for (int k = 0; k < GUARD_WORDS; k++)
-            if (guards[i].fence[k] != GUARD_VALUE)
-            {
-                stats_note("guard broken %s #%d at=%p size=%lu word=%d "
-                           "val=%08lx ms=%lu", where, i, guards[i].ptr,
-                           (unsigned long)guards[i].size, k,
-                           (unsigned long)guards[i].fence[k],
-                           (unsigned long)ms);
-                guard_told = true;
-                return;
-            }
-}
-
-static void guard_list(void)
-{
-    char line[200];
-    int n = 0;
-    line[0] = 0;
-    for (int i = 0; i < nguards; i++)
-    {
-        n += rb->snprintf(line + n, sizeof(line) - n, " %p+%lu",
-                          guards[i].ptr, (unsigned long)guards[i].size);
-        if (n > (int)sizeof(line) - 24 || i == nguards - 1)
-        {
-            stats_note("allocs%s", line);
-            n = 0;
-            line[0] = 0;
-        }
-    }
-    struct font *pf = rb->font_get(FONT_UI);
-    stats_note("font ui=%p-%p", pf->buffer_start, pf->buffer_end);
-}
-#endif
 
 static size_t largest_free(void)
 {
     size_t most = 0;
     for (int i = 0; i < MEM_AREAS; i++)
         most = MAX(most, mem_left[i]);
-    /* less a fence's room (a measurement build's) */
-    most = most > GUARD_WORDS * 4 ? most - GUARD_WORDS * 4 : 0;
     return most & ~3u;
 }
 
@@ -252,30 +184,8 @@ static void memory_reset(void)
     /* (stats14's own numbers: the plugin's rest 21544, the browser's
        entries 5120; a guess of 8192 here hid two pictures there) */
     size_t yp3[] = { 21544 + 348, 97556, 10240, 5120, 25992 };
-    /* /simmem.txt "a b c d e": smaller still, to try a shortage */
-    int mf = rb->open("/simmem.txt", O_RDONLY);
-    if (mf >= 0)
-    {
-        char t[80];
-        int n = rb->read(mf, t, sizeof(t) - 1);
-        rb->close(mf);
-        t[n > 0 ? n : 0] = 0;
-        char *q = t;
-        for (int i = 0; i < 5 && *q; i++)
-        {
-            yp3[i] = rb->atoi(q);
-            while (*q && *q != ' ')
-                q++;
-            while (*q == ' ')
-                q++;
-        }
-    }
     for (int i = 0; i < MEM_AREAS && i < 5; i++)
         mem_left[i] = MIN(mem_left[i], yp3[i]);
-#endif
-#ifdef VIDEO_STATS
-    nguards = 0;
-    guard_told = false;
 #endif
     for (int i = 0; i < MEM_AREAS; i++)
     {
@@ -284,25 +194,6 @@ static void memory_reset(void)
         mem[i] = aligned;
         mem_left[i] = mem_left[i] > pad ? mem_left[i] - pad : 0;
     }
-#ifdef VIDEO_STATS
-    /* which build ran: the rock's own compile time, the firmware's name
-       (a flash once left the card's rocks as they were, 2026-12-21) */
-    /* (__DATE__ is the last commit's: SOURCE_DATE_EPOCH, the same in every
-       build of it; the build's own number comes in YP3_ROCK_TAG) */
-#ifndef YP3_ROCK_TAG
-#define YP3_ROCK_TAG 0
-#endif
-    stats_note("build rock=%d fw=%s", YP3_ROCK_TAG, rb->rbversion);
-    {
-        char line[120];
-        int n = 0;
-        for (int i = 0; i < MEM_AREAS; i++)
-            n += rb->snprintf(line + n, sizeof(line) - n, "%s%p+%lu",
-                              i ? " " : "", mem[i],
-                              (unsigned long)mem_left[i]);
-        stats_note("areas %s", line);
-    }
-#endif
 }
 
 /* ---- clock ---- */
@@ -406,7 +297,6 @@ static void draw_osd(void)
 
 #ifdef VIDEO_STATS
 static uint32_t feeds;          /* feed() calls since the last picture */
-static uint32_t pf_calls;       /* caption prefetch calls */
 #endif
 
 /* Feed MPEG data on. Returns false at the end. */
@@ -508,9 +398,8 @@ static void next_picture(void)
     if (!decode_next(from, MAX_LATE - p.late_run, &ms, &skipped))
     {
 #ifdef VIDEO_STATS
-        stats_note("vend shown=%lu feeds=%lu pf=%lu clk=%lu fend=%d took=%lums",
+        stats_note("vend shown=%lu feeds=%lu clk=%lu fend=%d took=%lums",
                    (unsigned long)p.shown, (unsigned long)feeds,
-                   (unsigned long)pf_calls,
                    (unsigned long)clock_ms(), p.fed_end,
                    (unsigned long)((stats_us() - t0) / 1000));
 #endif
@@ -531,15 +420,9 @@ static void next_picture(void)
     p.pending_ms = ms;
     uint32_t pos = p.pos;
     p.pos = ms;     /* the OSD as it will be */
-#ifdef VIDEO_STATS
-    guard_check("decode", ms);
-#endif
     uint32_t t1 = stats_us();
     draw_osd();
     stats_time(ST_OSD, t1);
-#ifdef VIDEO_STATS
-    guard_check("osd", ms);
-#endif
     p.pos = pos;
     stats_time(ST_VIDEO, t0);
 }
@@ -1248,9 +1131,6 @@ static void setup_audio(void)
                               i ? "+" : " ", (unsigned)(left[i] / 1024),
                               i == MEM_AREAS - 1 ? "K" : "");
         osd_toast(msg);
-#ifdef VIDEO_STATS
-        stats_note("no sound: %s ring=%lu", msg, (unsigned long)audio_ring_size);
-#endif
         return;
     }
     atrack = pick;
@@ -1268,17 +1148,11 @@ static enum result play(uint32_t start, const char *path)
         osd_toast(msg);
     }
     osd_show_bars();
-#ifdef VIDEO_STATS
-    guard_list();
-#endif
 
     for (;;)
     {
         bool running = !p.paused && !p.scan_dir;
         stall_check(running);
-#ifdef VIDEO_STATS
-        guard_check("loop", p.pos);
-#endif
         if (running)
             stats_report(false, p.shown, p.dropped, p.bad,
                          atrack >= 0 ? sound_ring_ms() : 0,
@@ -1312,18 +1186,7 @@ static enum result play(uint32_t start, const char *path)
                 if (wait > 20)
                 {
                     uint32_t start = 0;
-#ifdef VIDEO_STATS
-                    uint32_t t1 = stats_us();
-#endif
                     osd_caption_prefetch(subs_next(&start), start, 1);
-#ifdef VIDEO_STATS
-                    uint32_t d = stats_us() - t1;
-                    pf_calls++;
-                    if (d > 20000)
-                        stats_note("prefetch slow us=%lu pos=%lu",
-                                   (unsigned long)d, (unsigned long)p.pos);
-                    guard_check("prefetch", p.pos);
-#endif
                 }
             }
         }
