@@ -904,6 +904,7 @@ static const struct plugin_api rockbox_api = {
 #ifdef HAVE_BLUETOOTH
     pcm_sink_latency_ms,
 #endif
+    button_get_data,
 };
 
 static int plugin_buffer_handle;

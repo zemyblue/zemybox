@@ -1335,10 +1335,15 @@ static bool audio_buffer_fits(void)
            core_allocatable() >= pb_block_size(pb_want, true);
 }
 
+/* Stopped (no block now): would the next start have its full block? A
+ * start from a stop always asks for the cold carving (audio_start_playback),
+ * so that is the one to count, not pb_want: after an AAC or Vorbis track it
+ * still named the heap ring's larger block, ~24 KiB more, and nearly every
+ * theme warned of low memory though playback would start (2026-12-21). */
 bool audio_low_memory(void)
 {
     return audiobuf_handle <= 0 &&
-           core_allocatable() < pb_block_size(pb_want, false);
+           core_allocatable() < pb_block_size(pb_cold, false);
 }
 
 /* A block shrunk by another allocation, or allocated small while the heap

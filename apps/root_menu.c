@@ -1020,7 +1020,9 @@ static int get_selection(int last_screen)
 {
     int i;
     int len = ARRAYLEN(root_menu__);
-    for(i=0; i < len; i++)
+    /* the slots past the items in use are NULL: a screen with no item of
+     * its own (a plugin left by USB) read them, a crash in the simulator */
+    for(i=0; i < len && root_menu__[i]; i++)
     {
         if (((root_menu__[i]->flags&MENU_TYPE_MASK) == MT_RETURN_VALUE) &&
             (root_menu__[i]->value == last_screen))
