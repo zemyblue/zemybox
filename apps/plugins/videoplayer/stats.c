@@ -8,7 +8,8 @@
  *
  * Video player: playback statistics for development builds, two lines
  * every 10 s while playing and at the end of a file (end= instead of t=):
- *   pics t=S shown=N drop=N late=N/MS dec=AVG/MAX lcd=AVG idle=PCT [bad=N]
+ *   pics t=S shown=N drop=N late=N/MS dec=AVG/MAX lcd=AVG idle=PCT
+ *        osd=AVG/MAX (the OSD's part of dec) [bad=N]
  *   sound t=S under=N/MS low=MS/MS cpu=PCT [c1=PCT/PCT] read=MAX/N lat=MS+MS
  * late: pictures shown over half a frame after their time / the worst;
  * dec: ms to decode a picture for the screen (with those dropped on the
@@ -175,14 +176,15 @@ void stats_report(bool end, uint32_t shown, uint32_t dropped, uint32_t bad,
                     s.sum[ST_WAIT];
     unsigned idle = loop ? s.sum[ST_WAIT] * 100 / loop : 0;
     unsigned cpu = loop ? s.sum[ST_SOUND] * 100 / loop : 0;
-    unsigned dec = avg10(ST_VIDEO), lcd = avg10(ST_LCD);
+    unsigned dec = avg10(ST_VIDEO), lcd = avg10(ST_LCD), osd = avg10(ST_OSD);
     if (bad)
         rb->snprintf(extra, sizeof(extra), " bad=%u", (unsigned)bad);
     REPORT("pics %s shown=%u drop=%u late=%u/%d dec=%u.%u/%u lcd=%u.%u "
-           "idle=%u%s", t, (unsigned)shown, (unsigned)dropped,
+           "idle=%u osd=%u.%u/%u%s", t, (unsigned)shown, (unsigned)dropped,
            (unsigned)s.late, (int)s.late_max, dec / 10, dec % 10,
            (unsigned)(s.max[ST_VIDEO] + 500) / 1000, lcd / 10, lcd % 10,
-           idle, extra);
+           idle, osd / 10, osd % 10, (unsigned)(s.max[ST_OSD] + 500) / 1000,
+           extra);
     if (!ring_ms)
         goto out;
 

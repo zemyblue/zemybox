@@ -263,9 +263,38 @@ static inline bool inside(int x, int y)
     return (unsigned)x < (unsigned)W && (unsigned)y < (unsigned)H;
 }
 
+/* ---- the cue drawn once: 2 bits a pixel (0 none, 1 ink, 2 text) ---- */
+#define CAP_LINES 4
+static struct {
+    uint8_t *bits;              /* NULL: the cue is drawn each time */
+    size_t size;
+    bool drawing;               /* put() writes here, not to the screen */
+    bool valid;
+    int w, rows;                /* the cache's, for the one in it */
+    int canvas_w;               /* the screen's width it was made for */
+    char text[320];             /* the cue in it (subs.c's CUE_TEXT) */
+} cap;
+
+static inline void cap_set(int x, int y, unsigned v)
+{
+    if ((unsigned)x < (unsigned)cap.w && (unsigned)y < (unsigned)cap.rows)
+    {
+        unsigned i = y * cap.w + x;
+        cap.bits[i >> 2] |= v << ((i & 3) * 2);
+    }
+}
+
+static inline unsigned cap_get(int x, int y)
+{
+    unsigned i = y * cap.w + x;
+    return (cap.bits[i >> 2] >> ((i & 3) * 2)) & 3;
+}
+
 static void put(int x, int y, unsigned c)
 {
-    if (inside(x, y))
+    if (cap.drawing)
+        cap_set(x, y, 2);
+    else if (inside(x, y))
         *at(x, y) = pix(c);
 }
 
@@ -537,6 +566,7 @@ static inline bool sliding(const struct slide *s)
 void osd_init(void)
 {
     rb->memset(&o, 0, sizeof(o));
+    osd_caption_memory(NULL, 0);
     o.bars.off = o.bars.target = BOT_H;
     o.volume.off = o.volume.target = VOL_W + 2;
 }
@@ -967,19 +997,36 @@ static bool caption_uses_ui_font(const char **lines, const int *lens, int n)
     return false;
 }
 
-/* Up to 4 lines centred, their bottom at y */
-static void draw_caption(const char *cue, int y)
+/* A line's rows from its glyph() y: the 9-row font's, else from the UI
+ * font's ascent and height too, when the cue has its glyphs (Hangul from
+ * the 13 px Korean font overlapped at a 10 px step, user report
+ * 2026-12-20). One pixel more between lines for the outlines. */
+static void caption_rows(bool ui_font, int *top, int *bot, int *step)
 {
-    const char *lines[4];
-    int lens[4], maxw = W - 8, hard = 1;
-    int n = wrap(cue, maxw, lines, lens, 4);
-    char flow[160];
+    *top = 0;
+    *bot = 9;
+    if (ui_font)
+    {
+        struct font *pf = rb->font_get(FONT_UI);
+        *top = MIN(*top, 7 - pf->ascent);
+        *bot = MAX(*bot, 7 - pf->ascent + (int)pf->height);
+    }
+    *step = *bot - *top + (*top < 0 || *bot > 9 ? 2 : 1);
+}
+
+/* The cue's lines (up to 4) within the screen's width; flow holds them
+ * when they are flowed anew */
+static int caption_lines(const char *cue, char *flow, size_t flow_size,
+                         const char **lines, int *lens)
+{
+    int maxw = W - 8, hard = 1;
+    int n = wrap(cue, maxw, lines, lens, CAP_LINES);
 
     /* the cue's own lines too long: flowed as one, but for dialogue
        ("- ...") lines, rather than leave a word alone on a line */
     for (const char *c = cue; *c; c++)
         hard += *c == '\n';
-    if (n > hard && rb->strlen(cue) < sizeof(flow))
+    if (n > hard && rb->strlen(cue) < flow_size)
     {
         for (int i = 0; ; i++)
         {
@@ -987,25 +1034,143 @@ static void draw_caption(const char *cue, int y)
             if (!cue[i])
                 break;
         }
-        n = wrap(flow, maxw, lines, lens, 4);
+        n = wrap(flow, maxw, lines, lens, CAP_LINES);
     }
+    return n;
+}
 
-    /* A line's rows from its glyph() y: the 9-row font's, else from the
-     * UI font's ascent and height too, when the cue has its glyphs (Hangul
-     * from the 13 px Korean font overlapped at a 10 px step, user report
-     * 2026-12-20). One pixel more between lines for the outlines. */
-    int top = 0, bot = 9;
-    if (caption_uses_ui_font(lines, lens, n))
-    {
-        struct font *pf = rb->font_get(FONT_UI);
-        top = MIN(top, 7 - pf->ascent);
-        bot = MAX(bot, 7 - pf->ascent + (int)pf->height);
-    }
-    int step = bot - top + (top < 0 || bot > 9 ? 2 : 1);
+size_t osd_caption_bytes(void)
+{
+    int top, bot, step;
+    caption_rows(true, &top, &bot, &step);
+    int w = ALIGN_UP(MAX(LCD_WIDTH, LCD_HEIGHT), 4);
+    int rows = (CAP_LINES - 1) * step + bot - top + 2;
+    return (size_t)(w * rows + 3) / 4;
+}
 
+void osd_caption_memory(void *buf, size_t size)
+{
+    cap.bits = buf;
+    cap.size = buf ? size : 0;
+    cap.valid = false;
+}
+
+/* The cue into the cache: its text, then the ink round it. False if it
+ * does not fit there. */
+static bool caption_cache(const char *cue)
+{
+    const char *lines[CAP_LINES];
+    int lens[CAP_LINES], top, bot, step;
+    char flow[160];
+
+    cap.valid = false;
+    if (rb->strlen(cue) >= sizeof(cap.text))
+        return false;
+    int n = caption_lines(cue, flow, sizeof(flow), lines, lens);
+    caption_rows(caption_uses_ui_font(lines, lens, n), &top, &bot, &step);
+    int w = ALIGN_UP(W, 4);
+    int rows = (n - 1) * step + bot - top + 2;
+    if ((size_t)(w * rows + 3) / 4 > cap.size)
+        return false;
+    cap.w = w;
+    cap.rows = rows;
+    rb->memset(cap.bits, 0, (w * rows + 3) / 4);
+
+    /* line i's glyph() y, the block's top row 0 (an outline above it) */
+    cap.drawing = true;
     for (int i = 0; i < n; i++)
     {
-        int w = MIN(text_width_n(lines[i], lens[i]), maxw);
+        int lw = MIN(text_width_n(lines[i], lens[i]), W - 8);
+        text_n((W - lw) / 2, i * step - top + 1, lines[i], lens[i], TEXT, 0);
+    }
+    cap.drawing = false;
+
+    for (int y = 0; y < rows; y++)
+        for (int x = 0; x < w; x++)
+        {
+            if (cap_get(x, y))
+                continue;
+            for (int j = -1; j <= 1; j++)
+                for (int i = -1; i <= 1; i++)
+                    if ((unsigned)(x + i) < (unsigned)w &&
+                        (unsigned)(y + j) < (unsigned)rows &&
+                        cap_get(x + i, y + j) == 2)
+                    {
+                        cap_set(x, y, 1);
+                        i = j = 2;
+                    }
+        }
+
+    rb->strlcpy(cap.text, cue, sizeof(cap.text));
+    cap.canvas_w = W;
+    cap.valid = true;
+    return true;
+}
+
+void osd_caption_prefetch(const char *cue, uint32_t start, int n)
+{
+    /* the UI font's glyphs come from the file at a cache miss: some 300 ms
+       for a new cue's Hangul on the YP3, more than the sound's ring holds
+       (YP3 test 2026-12-21); read before it shows, they are at hand */
+    static const char *key;
+    static uint32_t key_start;
+    static const unsigned char *p;
+
+    if (!cue)
+        return;
+    if (cue != key || start != key_start)
+    {
+        key = cue;
+        key_start = start;
+        p = (const unsigned char *)cue;
+    }
+    while (*p && n > 0)
+    {
+        ucschar_t ch;
+        p = rb->utf8decode(p, &ch);
+        if (ch >= 127)
+        {
+            glyph(0, 0, ch, 0, false);
+            n--;
+        }
+    }
+}
+
+/* Up to 4 lines centred, their bottom at y */
+static void draw_caption(const char *cue, int y)
+{
+    if (cap.bits &&
+        ((cap.valid && cap.canvas_w == W && !rb->strcmp(cap.text, cue)) ||
+         caption_cache(cue)))
+    {
+        /* the block's last row is the outline under y's line */
+        int y0 = y + 1 - cap.rows;
+        const uint8_t *b = cap.bits;
+        for (int r = 0; r < cap.rows; r++)
+        {
+            int yy = y0 + r;
+            for (int x = 0; x < cap.w; x += 4, b++)
+            {
+                unsigned v = *b;
+                if (!v || (unsigned)yy >= (unsigned)H)
+                    continue;
+                for (int j = 0; j < 4; j++, v >>= 2)
+                    if ((v & 3) && x + j < W)
+                        *at(x + j, yy) = pix((v & 3) == 2 ? TEXT : INK);
+            }
+        }
+        return;
+    }
+
+    /* no cache (or too big for it): drawn here, 9 times for the outline */
+    const char *lines[CAP_LINES];
+    int lens[CAP_LINES], top, bot, step;
+    char flow[160];
+    int n = caption_lines(cue, flow, sizeof(flow), lines, lens);
+    caption_rows(caption_uses_ui_font(lines, lens, n), &top, &bot, &step);
+    for (int i = 0; i < n; i++)
+    {
+        int w = MIN(text_width_n(lines[i], lens[i]), W - 8);
         text_outlined((W - w) / 2, y - (n - 1 - i) * step - bot, lines[i],
                       lens[i], TEXT);
     }

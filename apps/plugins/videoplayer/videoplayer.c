@@ -29,6 +29,7 @@
 #include "subs.h"
 #include "osd.h"
 #include "stats.h"
+#include "mpeg.h"
 
 #define CFG_FILE        "videoplayer.cfg"
 #define CFG_VERSION     1
@@ -122,10 +123,14 @@ static struct {
  * art's (lent while the plugin runs: MPEG's frames and its MP2 sound did
  * not both fit without it) ---- */
 
+/* the plugin arena's rest, the audio buffer, the file browser's two
+ * buffers (names, entries: lent while the player runs, ~18 KB on the YP3),
+ * then the album art's: first fit, so the small pieces fill the browser's
+ * and the sound's ring has the album art's whole */
 #ifdef HAVE_STATIC_ALBUMART
-#define MEM_AREAS 3
+#define MEM_AREAS 5
 #else
-#define MEM_AREAS 2
+#define MEM_AREAS 4
 #endif
 static uint8_t *mem[MEM_AREAS];
 static size_t mem_left[MEM_AREAS];
@@ -133,17 +138,21 @@ static size_t mem_left[MEM_AREAS];
 void *player_alloc(size_t size)
 {
     size = ALIGN_UP(size, 4);
+    /* best fit: the smallest area it fits, so the small pieces fill the
+       small areas and the big one keeps room for the third picture (first
+       fit put one in the big one on the YP3: two pictures, a B video at a
+       third of its rate, stats14 2026-12-21) */
+    int best = -1;
     for (int i = 0; i < MEM_AREAS; i++)
-    {
-        if (mem_left[i] >= size)
-        {
-            void *ptr = mem[i];
-            mem[i] += size;
-            mem_left[i] -= size;
-            return ptr;
-        }
-    }
-    return NULL;
+        if (mem_left[i] >= size && (best < 0 || mem_left[i] < mem_left[best]))
+            best = i;
+    if (best < 0)
+        return NULL;
+    int i = best;
+    void *ptr = mem[i];
+    mem[i] += size;
+    mem_left[i] -= size;
+    return ptr;
 }
 
 static size_t largest_free(void)
@@ -160,8 +169,23 @@ static void memory_reset(void)
     /* the WPS skin's and the icons' memory too, while the player runs */
     rb->plugin_lend_ui_memory();
     mem[1] = rb->plugin_get_audio_buffer(&mem_left[1]);
+    mem[2] = rb->plugin_borrow_tree_memory(0, &mem_left[2]);
+    mem[3] = rb->plugin_borrow_tree_memory(1, &mem_left[3]);
 #ifdef HAVE_STATIC_ALBUMART
-    mem[2] = rb->plugin_get_albumart_buffer(&mem_left[2]);
+    mem[4] = rb->plugin_get_albumart_buffer(&mem_left[4]);
+#endif
+    for (int i = 0; i < MEM_AREAS; i++)
+        if (!mem[i])
+            mem_left[i] = 0;
+#ifdef SIMULATOR
+    /* the YP3's sizes (stats10, 2026-12-21): what fits there fits here,
+       what fails there fails here too. The first has libmpeg2's state,
+       348 bytes bigger here (64-bit pointers: 10000 against 9652) */
+    /* (stats14's own numbers: the plugin's rest 21544, the browser's
+       entries 5120; a guess of 8192 here hid two pictures there) */
+    size_t yp3[] = { 21544 + 348, 97556, 10240, 5120, 25992 };
+    for (int i = 0; i < MEM_AREAS && i < 5; i++)
+        mem_left[i] = MIN(mem_left[i], yp3[i]);
 #endif
     for (int i = 0; i < MEM_AREAS; i++)
     {
@@ -170,11 +194,6 @@ static void memory_reset(void)
         mem[i] = aligned;
         mem_left[i] = mem_left[i] > pad ? mem_left[i] - pad : 0;
     }
-#ifdef VIDEO_STATS
-    stats_note("areas %lu/%lu/%lu", (unsigned long)mem_left[0],
-               (unsigned long)mem_left[1],
-               (unsigned long)(MEM_AREAS > 2 ? mem_left[MEM_AREAS - 1] : 0));
-#endif
 }
 
 /* ---- clock ---- */
@@ -401,7 +420,9 @@ static void next_picture(void)
     p.pending_ms = ms;
     uint32_t pos = p.pos;
     p.pos = ms;     /* the OSD as it will be */
+    uint32_t t1 = stats_us();
     draw_osd();
+    stats_time(ST_OSD, t1);
     p.pos = pos;
     stats_time(ST_VIDEO, t0);
 }
@@ -418,7 +439,6 @@ static void present(void)
 
 #ifdef VIDEO_STATS
 void mpeg_debug(char *buf, size_t size);
-int mpeg_frames(void);
 
 /* No new picture for a second while playing: the state then, 1, 5 and 9 s
  * in (a measurement build's /videostats.txt) */
@@ -502,6 +522,12 @@ static bool restart_at(uint32_t ms)
     }
     if (decode_next(ms, SEEK_DECODE_MAX, &pic, &skipped))
     {
+        /* MPEG in a container with a time base for its rate (600 "fps"):
+           the frame time the sequence header gives, read by now. With the
+           container's 2 ms, a picture a little late was dropped, and the
+           skipping decodes made the next ones later still. */
+        if (video_streamed() && movie.frame_us < 10000)
+            p.frame_ms = mpeg_frame_ms();
         p.pos = MAX(pic, ms);
         draw_osd();
         rb->lcd_update();
@@ -1080,11 +1106,16 @@ static void setup_audio(void)
     audio_ring_size = MIN(largest_free(), RING_SIZE);
     audio_ring = player_alloc(audio_ring_size);
 #ifdef VIDEO_STATS
-    stats_note("mem work=%lu ring=%lu frames=%d left=%lu/%lu/%lu",
-               (unsigned long)work, (unsigned long)audio_ring_size,
-               video_streamed() ? mpeg_frames() : 0,
-               (unsigned long)left[0], (unsigned long)left[1],
-               (unsigned long)(MEM_AREAS > 2 ? left[MEM_AREAS - 1] : 0));
+    {
+        char line[64];
+        int n = 0;
+        for (int i = 0; i < MEM_AREAS; i++)
+            n += rb->snprintf(line + n, sizeof(line) - n, "%s%lu",
+                              i ? "/" : "", (unsigned long)left[i]);
+        stats_note("mem work=%lu ring=%lu frames=%d left=%s",
+                   (unsigned long)work, (unsigned long)audio_ring_size,
+                   video_streamed() ? mpeg_frames() : 0, line);
+    }
 #endif
     if (!audio_work || !audio_ring || audio_ring_size < RING_MIN ||
         !sound_init(&movie.tracks[pick].u.a, audio_ring, audio_ring_size,
@@ -1149,7 +1180,15 @@ static enum result play(uint32_t start, const char *path)
                 timeout = 0;
             }
             else
+            {
                 timeout = MIN(MAX(wait / (1000 / HZ), 1), timeout);
+                /* time to spare: the next cue's glyphs */
+                if (wait > 20)
+                {
+                    uint32_t start = 0;
+                    osd_caption_prefetch(subs_next(&start), start, 1);
+                }
+            }
         }
         else if (running && !p.video_end)
             timeout = 0;
@@ -1519,16 +1558,25 @@ static enum result play_file(const char *path)
     }
 
     rb->memset(&p, 0, sizeof(p));
-    p.frame_ms = movie.frame_us ? MAX((movie.frame_us + 500) / 1000, 1) : 40;
+    /* (over 100 "fps" is a time base, not a rate: see restart_at()) */
+    p.frame_ms = movie.frame_us >= 10000 ? (movie.frame_us + 500) / 1000 : 40;
     demux_stream_init(&movie, &vs, fd_v, movie.video);
+    subs_init(&movie, &vs, path, fd_t);
+    if (captions)
+        subs_select(subs_default(), 0);
+    /* the cue drawn once, then copied onto each picture: drawn afresh,
+       Hangul took ~50 ms a picture and the sound broke (YP3 test
+       2026-12-21). Before the sound, which takes what is left. */
+    if (subs_count())
+    {
+        size_t size = osd_caption_bytes();
+        osd_caption_memory(player_alloc(size), size);
+    }
     setup_audio();
     if (atrack >= 0)
         demux_stream_init(&movie, &as, fd_a, atrack);
     else
         as.fd = fd_a;
-    subs_init(&movie, &vs, path, fd_t);
-    if (captions)
-        subs_select(subs_default(), 0);
 
     const char *name = rb->strrchr(path, '/');
     if (movie.title[0])

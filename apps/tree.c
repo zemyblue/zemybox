@@ -365,6 +365,46 @@ void tree_unlock_cache(struct tree_context *t)
     core_unpin(t->cache.entries_handle);
 }
 
+#ifdef YP3_SL6801
+/* The file browser's cache (~18 KB) lent to a plugin that asks for it (the
+ * video player: YP3 2026-12-21). Used where it is, not freed: freed, it was
+ * a hole the plugin's audio buffer could not reach past a block that stays
+ * put (no more memory on the YP3, though more in the simulator).
+ * plugin_load() keeps it pinned meanwhile. */
+static bool tree_mem_lent;
+
+void *tree_mem_lend(int i, size_t *size)
+{
+    struct tree_cache *cache = &tc.cache;
+    int handle = i == 0 ? cache->name_buffer_handle :
+                 i == 1 ? cache->entries_handle : 0;
+    *size = 0;
+    if (handle <= 0)
+        return NULL;
+    tree_mem_lent = true;
+    tc.filesindir = 0;      /* nothing in it is ours any more */
+    *size = i == 0 ? (size_t)cache->name_buffer_size :
+            cache->max_entries * sizeof(struct entry);
+    return core_get_data(handle);
+}
+
+/* At the plugin's exit: the folder read into it again */
+void tree_mem_return(void)
+{
+    if (!tree_mem_lent)
+        return;
+    tree_mem_lent = false;
+    if (*tc.dirfilter != SHOW_ID3DB)
+    {
+        int selected = tc.selected_item;
+        ft_load(&tc, NULL);
+        if (selected < tc.filesindir)
+            tc.selected_item = selected;
+    }
+    reload_directory();
+}
+#endif
+
 /*
  * Returns the position of a given file in the current directory
  * returns -1 if not found

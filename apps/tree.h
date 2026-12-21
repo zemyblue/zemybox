@@ -120,6 +120,10 @@ void resume_directory(const char *dir);
 
 void tree_lock_cache(struct tree_context *t);
 void tree_unlock_cache(struct tree_context *t);
+#ifdef YP3_SL6801
+void *tree_mem_lend(int i, size_t *size);
+void tree_mem_return(void);
+#endif
 
 #ifdef WIN32
 /* it takes an int on windows */

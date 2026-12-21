@@ -22,6 +22,7 @@
 #define OSD_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* What the player shows: filled in before each osd_draw() */
@@ -42,6 +43,12 @@ struct osd_state {
 };
 
 void osd_init(void);
+/* The cache that holds the cue drawn once (NULL: drawn each time) */
+size_t osd_caption_bytes(void);
+void osd_caption_memory(void *buf, size_t size);
+/* Reads up to n of the next cue's glyphs into the font's cache ahead of
+ * time (key: where its text is and when it starts) */
+void osd_caption_prefetch(const char *cue, uint32_t start, int n);
 /* The bars, for a while (or while paused or seeking) */
 void osd_show_bars(void);
 void osd_toggle_bars(void);

@@ -109,6 +109,7 @@ static void* plugin_get_albumart_buffer(size_t *buffer_size)
 #endif
 static void plugin_release_audio_buffer(void);
 static void plugin_lend_ui_memory(void);
+static void* plugin_borrow_tree_memory(int i, size_t *size);
 static void plugin_return_ui_memory(void);
 static void plugin_tsr(int (*exit_callback)(bool));
 
@@ -921,6 +922,7 @@ static const struct plugin_api rockbox_api = {
     plugin_get_albumart_buffer,
 #endif
     plugin_lend_ui_memory,
+    plugin_borrow_tree_memory,
 };
 
 static int plugin_buffer_handle;
@@ -1312,6 +1314,18 @@ static void plugin_lend_ui_memory(void)
 #endif
 }
 
+/* The file browser's cache, used where it is (i 0 and 1, then NULL) */
+static void* plugin_borrow_tree_memory(int i, size_t *size)
+{
+#ifdef YP3_SL6801
+    return tree_mem_lend(i, size);
+#else
+    (void)i;
+    *size = 0;
+    return NULL;
+#endif
+}
+
 /* At the plugin's exit, its memory free again (the audio buffer too):
  * the icons and the WPS skin load again, while nothing plays */
 static void plugin_return_ui_memory(void)
@@ -1320,6 +1334,7 @@ static void plugin_return_ui_memory(void)
     if (!ui_memory_lent)
         return;
     ui_memory_lent = false;
+    tree_mem_return();      /* first: the browser is what shows next */
     icons_init();
     skin_load_deferred();
 #endif
