@@ -42,5 +42,7 @@ struct stream *subs_stream(void);
 void subs_seek(uint32_t ms);
 /* The cue to show at ms, or NULL */
 const char *subs_at(uint32_t ms);
+/* The cue after it (NULL: none yet), *start its time */
+const char *subs_next(uint32_t *start);
 
 #endif

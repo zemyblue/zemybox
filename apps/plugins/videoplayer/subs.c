@@ -473,3 +473,11 @@ const char *subs_at(uint32_t ms)
         return cur->text;
     return NULL;
 }
+
+const char *subs_next(uint32_t *start)
+{
+    if (sel < 0 || !nxt->valid || !nxt->text[0])
+        return NULL;
+    *start = nxt->start;
+    return nxt->text;
+}

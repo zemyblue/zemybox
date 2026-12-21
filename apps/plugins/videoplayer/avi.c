@@ -346,11 +346,17 @@ static bool avi_next(struct movie *m, struct stream *s, struct packet *p)
             }
             continue;
         }
-        if (!demux_read_at(s->fd, c->pos, h, 8))
+        /* through the shared window: a file muxed at a time base, not a
+         * frame rate (ffmpeg without -r: 600 "fps"), has ~40 empty chunks
+         * between pictures, 8 bytes each, and a read for each header took
+         * most of a picture's time (YP3, 2026-12-21) */
+        const uint8_t *hp = demux_peek(s->fd, c->pos, 8);
+        if (!hp)
         {
             cursor_set_eof(m, s);
             return false;
         }
+        rb->memcpy(h, hp, 8);
         uint32_t id = rd32(h), size = rd32(h + 4);
         uint32_t data = c->pos + 8;
         if (id == FCC('L','I','S','T'))
@@ -367,6 +373,13 @@ static bool avi_next(struct movie *m, struct stream *s, struct packet *p)
         c->pos = chunk_end(c->cur, size, m->c.avi.chunk_pad, c->end);
         if ((id & 0xffff) != c->id || !is_data_chunk(id))
             continue;   /* other streams, 'ix##', JUNK */
+        if (size == 0 && s->track == m->video)
+        {
+            /* an empty video chunk: the last picture on; it only takes its
+               time (the next one's comes from the count) */
+            c->count++;
+            continue;
+        }
         if (size > m->file_size - data)     /* truncated file */
             size = m->file_size - data;
         if (rb->lseek(s->fd, data, SEEK_SET) != (off_t)data)

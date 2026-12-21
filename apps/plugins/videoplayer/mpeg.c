@@ -38,6 +38,7 @@ static int nframes;
 static uint32_t frame_bytes;            /* luma bytes a frame holds */
 static uint8_t *fake_yuv[3];            /* a skipped B picture's "buffer" */
 static bool want_i;                     /* skip until an I picture */
+static int refs;                        /* I/P pictures decoded since then */
 static uint32_t last_ms, frame_ms = 40;
 static int skipped_b;                   /* B pictures skipped since one shown */
 static const struct frame *shown;      /* the last picture shown */
@@ -95,6 +96,7 @@ bool mpeg_init(const uint8_t *extra, int extra_len, int width, int height)
     nframes = 0;
     shown = NULL;
     want_i = true;
+    refs = 0;
     bad_size = false;
     /* two frames now, for the size the container says (in macroblocks) */
     frame_bytes = ALIGN_UP(width, 16) * ALIGN_UP(height, 16);
@@ -116,6 +118,12 @@ bool mpeg_init(const uint8_t *extra, int extra_len, int width, int height)
 int mpeg_frames(void)
 {
     return nframes;
+}
+
+/* A frame's time from the sequence header (40 before one) */
+uint32_t mpeg_frame_ms(void)
+{
+    return frame_ms;
 }
 
 /* At a sequence header: it must fit the frames; a third one for B
@@ -140,6 +148,7 @@ void mpeg_reset(void)
     for (int i = 0; i < nframes; i++)
         frames[i].used = false;
     want_i = true;
+    refs = 0;
     shown = NULL;
     skipped_b = 0;
 }
@@ -169,13 +178,20 @@ static void release(const mpeg2_fbuf_t *fb)
 static void start_picture(void)
 {
     int type = info->current_picture->flags & PIC_MASK_CODING_TYPE;
+    /* a B picture needs both its references: after a seek, the first I's
+       B pictures (an open GOP's) refer to a P before it that was never
+       decoded, a pointer to nothing (a crash in the simulator, blocks on
+       the YP3; 2026-12-21) */
     bool skip = (want_i && type != PIC_FLAG_CODING_TYPE_I) ||
-                (type == PIC_FLAG_CODING_TYPE_B && nframes < 3);
+                (type == PIC_FLAG_CODING_TYPE_B &&
+                 (nframes < 3 || refs < 2));
 
     /* an I or P picture ends the oldest reference's use now */
     release(info->discard_fbuf);
     if (type == PIC_FLAG_CODING_TYPE_I)
         want_i = false;
+    if (!skip && type != PIC_FLAG_CODING_TYPE_B && refs < 2)
+        refs++;
     /* (they still take their time: the next shown one comes after them) */
     if (skip && !want_i && type == PIC_FLAG_CODING_TYPE_B)
         skipped_b++;
@@ -194,6 +210,16 @@ static void start_picture(void)
             return;
         }
     }
+#ifdef VIDEO_STATS
+    if (!skip)
+    {
+        static int told;
+        if (told++ < 5)
+            stats_note("mpeg noframe type=%d used=%d%d%d shown=%d",
+                       type, frames[0].used, frames[1].used, frames[2].used,
+                       shown ? (int)(shown - frames) : -1);
+    }
+#endif
     /* nothing will be written there */
     mpeg2_set_buf(dec, fake_yuv, NULL);
 }

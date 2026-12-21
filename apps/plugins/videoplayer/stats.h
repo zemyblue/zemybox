@@ -35,7 +35,7 @@
 /* The playback loop's time, the file reads within it, and the sound's
  * waits for the decoder on the second core */
 enum stats_time { ST_VIDEO, ST_SOUND, ST_LCD, ST_WAIT, ST_READ, ST_DECODER,
-                  ST_COUNT };
+                  ST_OSD, ST_COUNT };
 
 #ifdef VIDEO_STATS
 /* A new file plays */

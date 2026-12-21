@@ -180,7 +180,7 @@ int plugin_open(const char *plugin, const char *parameter);
  * when this happens please take the opportunity to sort in
  * any new functions "waiting" at the end of the list.
  */
-#define PLUGIN_API_VERSION 288
+#define PLUGIN_API_VERSION 289
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */
 
@@ -1074,6 +1074,7 @@ struct plugin_api {
      * (call before plugin_get_audio_buffer()): loaded again at the exit.
      * Not where those are unused anyway (a no-op) */
     void (*plugin_lend_ui_memory)(void);
+    void* (*plugin_borrow_tree_memory)(int i, size_t *size);
 };
 
 /* plugin header */

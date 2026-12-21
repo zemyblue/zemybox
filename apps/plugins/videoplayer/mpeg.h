@@ -31,5 +31,6 @@ bool mpeg_next(video_layout_fn *layout, bool show, uint32_t *ms);
 bool mpeg_redraw(video_layout_fn *layout);
 /* Frames held: 2 without B pictures' room, 3 with */
 int mpeg_frames(void);
+uint32_t mpeg_frame_ms(void);
 
 #endif
