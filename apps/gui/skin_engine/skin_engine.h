@@ -73,6 +73,7 @@ int skin_wait_for_action(enum skinnable_screens skin, int context, int timeout);
 struct gui_wps *skin_get_gwps(enum skinnable_screens skin, enum screen_type screen);
 #ifdef YP3_SL6801
 void skin_load_deferred(void);
+void skin_unload_wps(void);
 #endif
 void gui_sync_skin_init(void);
 

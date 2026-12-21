@@ -2344,11 +2344,12 @@ static struct bitmap static_aa_bmp;
 static char static_aa_track[MAX_PATH];   /* track the art was looked up for */
 static struct dim static_aa_dim;
 static bool static_aa_ok;
+static bool static_aa_lent;              /* a plugin has the memory */
 
 static int static_albumart_hid(int slot)
 {
     if ((unsigned)slot >= MAX_MULTIPLE_AA || !albumart_slots[slot].used ||
-        global_settings.album_art == AA_OFF)
+        global_settings.album_art == AA_OFF || static_aa_lent)
         return ERR_HANDLE_NOT_FOUND;
 
     struct mp3entry *id3 = audio_current_track();
@@ -2402,6 +2403,25 @@ fb_data *playback_static_aa_buffer(size_t *size)
     static_aa_track[0] = '\0';
     *size = sizeof(static_aa_data);
     return static_aa_data;
+}
+
+/* The same memory for a plugin until it exits (the video player's frames
+ * and sound, 2026-12-20: without it MPEG video had no room for its MP2
+ * sound). No art is drawn or read meanwhile. */
+fb_data *playback_static_aa_lend(size_t *size)
+{
+    static_aa_lent = true;
+    return playback_static_aa_buffer(size);
+}
+
+/* The plugin has exited: the art is read again when it is next drawn */
+void playback_static_aa_return(void)
+{
+    if (!static_aa_lent)
+        return;
+    static_aa_lent = false;
+    static_aa_ok = false;
+    static_aa_track[0] = '\0';
 }
 #endif
 

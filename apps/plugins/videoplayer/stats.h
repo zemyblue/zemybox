@@ -26,7 +26,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#if defined(HAVE_DEVLOG) || defined(SIMULATOR)
+/* YP3_VIDEO_STATS: a measurement build for users, the lines in
+ * /videostats.txt on the card */
+#if defined(HAVE_DEVLOG) || defined(SIMULATOR) || defined(YP3_VIDEO_STATS)
 #define VIDEO_STATS
 #endif
 
@@ -37,7 +39,7 @@ enum stats_time { ST_VIDEO, ST_SOUND, ST_LCD, ST_WAIT, ST_READ, ST_DECODER,
 
 #ifdef VIDEO_STATS
 /* A new file plays */
-void stats_begin(void);
+void stats_begin(const char *path);
 /* Microseconds, to pass to stats_time() */
 uint32_t stats_us(void);
 /* The time since t0 (stats_us()) went to `what` */
@@ -55,8 +57,10 @@ void stats_report(bool end, uint32_t shown, uint32_t dropped, uint32_t bad,
  * `skipped` pictures it did not show; t0 from stats_us() before it. Keys
  * wait meanwhile: a long one eats a held key's repeats */
 void stats_seek(uint32_t ms, uint32_t pic_ms, int skipped, uint32_t t0);
+/* A line of its own (a stall's state, say) */
+void stats_note(const char *fmt, ...);
 #else
-static inline void stats_begin(void) {}
+static inline void stats_begin(const char *path) { (void)path; }
 static inline uint32_t stats_us(void) { return 0; }
 static inline void stats_time(enum stats_time what, uint32_t t0)
     { (void)what; (void)t0; }
@@ -65,6 +69,7 @@ static inline void stats_late(int32_t late_ms, uint32_t frame_ms)
 static inline void stats_sound_left(uint32_t frames) { (void)frames; }
 static inline void stats_underrun(void) {}
 #define stats_report(...) do { } while (0)    /* (arguments unevaluated) */
+#define stats_note(...) do { } while (0)
 static inline void stats_seek(uint32_t ms, uint32_t pic_ms, int skipped, uint32_t t0)
     { (void)ms; (void)pic_ms; (void)skipped; (void)t0; }
 #endif

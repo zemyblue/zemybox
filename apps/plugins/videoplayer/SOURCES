@@ -11,6 +11,6 @@ demux.c
 avi.c
 mkv.c
 mp4.c
-#if defined(HAVE_DEVLOG) || defined(SIMULATOR) /* stats.h */
+#if defined(HAVE_DEVLOG) || defined(SIMULATOR) || defined(YP3_VIDEO_STATS) /* stats.h */
 stats.c
 #endif

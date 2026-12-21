@@ -45,6 +45,8 @@ int playback_current_aa_hid(int slot);
 int playback_aa_bitmap(int hid, struct bitmap **bmp);
 #ifdef HAVE_STATIC_ALBUMART
 fb_data *playback_static_aa_buffer(size_t *size);
+fb_data *playback_static_aa_lend(size_t *size);
+void playback_static_aa_return(void);
 #endif
 
 /*

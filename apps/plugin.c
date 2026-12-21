@@ -48,6 +48,10 @@
 #include "core_keymap.h"
 #include "language.h"
 #include "statusbar-skinned.h"
+#ifdef YP3_SL6801
+#include "skin_engine/skin_engine.h"
+#include "icon.h"
+#endif
 #include "panic.h"
 #ifdef HAVE_SHARED_CODEC_PLUGIN_BUFFER
 #include "codec_thread.h"
@@ -97,7 +101,15 @@ static void *current_plugin_handle;
 char *plugin_get_current_filename(void);
 
 static void* plugin_get_audio_buffer(size_t *buffer_size);
+#ifdef HAVE_STATIC_ALBUMART
+static void* plugin_get_albumart_buffer(size_t *buffer_size)
+{
+    return playback_static_aa_lend(buffer_size);
+}
+#endif
 static void plugin_release_audio_buffer(void);
+static void plugin_lend_ui_memory(void);
+static void plugin_return_ui_memory(void);
 static void plugin_tsr(int (*exit_callback)(bool));
 
 extern struct battery_tables_t device_battery_tables; /* powermgmt.c */
@@ -905,6 +917,10 @@ static const struct plugin_api rockbox_api = {
     pcm_sink_latency_ms,
 #endif
     button_get_data,
+#ifdef HAVE_STATIC_ALBUMART
+    plugin_get_albumart_buffer,
+#endif
+    plugin_lend_ui_memory,
 };
 
 static int plugin_buffer_handle;
@@ -1125,6 +1141,10 @@ int plugin_load(const char* plugin, const void* parameter)
     }
 
     talk_buffer_set_policy(TALK_BUFFER_DEFAULT);
+#ifdef HAVE_STATIC_ALBUMART
+    playback_static_aa_return();
+#endif
+    plugin_return_ui_memory();
 
     /* Go back to the global setting in case the plugin changed it */
 #ifdef HAVE_TOUCHSCREEN
@@ -1273,6 +1293,36 @@ static void* plugin_get_audio_buffer(size_t *buffer_size)
         *buffer_size = plugin_buffer_size;
 
     return core_get_data(plugin_buffer_handle);
+}
+
+#ifdef YP3_SL6801
+static bool ui_memory_lent;
+#endif
+
+static void plugin_lend_ui_memory(void)
+{
+#ifdef YP3_SL6801
+    /* the video player on the YP3: ~50 KB with the default theme
+     * (simulator, 2026-12-21), the WPS skin's backdrop most of it */
+    if (ui_memory_lent || plugin_buffer_handle > 0)
+        return;
+    ui_memory_lent = true;
+    skin_unload_wps();
+    icons_free();
+#endif
+}
+
+/* At the plugin's exit, its memory free again (the audio buffer too):
+ * the icons and the WPS skin load again, while nothing plays */
+static void plugin_return_ui_memory(void)
+{
+#ifdef YP3_SL6801
+    if (!ui_memory_lent)
+        return;
+    ui_memory_lent = false;
+    icons_init();
+    skin_load_deferred();
+#endif
 }
 
 static void plugin_release_audio_buffer(void)
