@@ -186,7 +186,8 @@ static void load_icons(const char* filename, enum Iconset iconset,
     }
 }
 
-void icons_init(void)
+/* The icon sets' memory free (icons_init() loads them again) */
+void icons_free(void)
 {
     int i;
     FOR_NB_SCREENS(j)
@@ -201,6 +202,11 @@ void icons_init(void)
             }
         }
     }
+}
+
+void icons_init(void)
+{
+    icons_free();
 
     if (global_settings.show_icons)
     {

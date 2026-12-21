@@ -24,6 +24,7 @@
 #include "mpegplayer/libmpeg2/mpeg2.h"
 #include "videoplayer.h"
 #include "mpeg.h"
+#include "stats.h"
 
 struct frame {
     uint8_t *yuv[3];
@@ -38,10 +39,14 @@ static uint32_t frame_bytes;            /* luma bytes a frame holds */
 static uint8_t *fake_yuv[3];            /* a skipped B picture's "buffer" */
 static bool want_i;                     /* skip until an I picture */
 static uint32_t last_ms, frame_ms = 40;
+static int skipped_b;                   /* B pictures skipped since one shown */
 static const struct frame *shown;      /* the last picture shown */
 static int width, cwidth;               /* coded sizes of the shown one */
 static bool bad_size;                   /* pictures larger than the frames */
 static bool no_memory;                  /* an allocation of libmpeg2's failed */
+#ifdef VIDEO_STATS
+static int last_state, last_type;       /* for mpeg_debug() */
+#endif
 
 /* libmpeg2's memory: only its decoder state and chunk buffer, as the
  * frame buffers are ours. Zeroed: mpeg2_init() leaves fields (the frame
@@ -95,6 +100,11 @@ bool mpeg_init(const uint8_t *extra, int extra_len, int width, int height)
     frame_bytes = ALIGN_UP(width, 16) * ALIGN_UP(height, 16);
     if (!frame_bytes || !add_frame() || !add_frame())
         return false;
+    /* and the third for B pictures now, before the sound's ring takes the
+     * rest: at the first sequence header there was none left (YP3 user
+     * test 2026-12-21: every B picture skipped) */
+    add_frame();
+    skipped_b = 0;
     fake_yuv[0] = frames[0].yuv[0];
     fake_yuv[1] = frames[0].yuv[1];
     fake_yuv[2] = frames[0].yuv[2];
@@ -131,6 +141,7 @@ void mpeg_reset(void)
         frames[i].used = false;
     want_i = true;
     shown = NULL;
+    skipped_b = 0;
 }
 
 void mpeg_feed(const uint8_t *data, uint32_t size, uint32_t ms)
@@ -165,6 +176,9 @@ static void start_picture(void)
     release(info->discard_fbuf);
     if (type == PIC_FLAG_CODING_TYPE_I)
         want_i = false;
+    /* (they still take their time: the next shown one comes after them) */
+    if (skip && !want_i && type == PIC_FLAG_CODING_TYPE_B)
+        skipped_b++;
     mpeg2_skip(dec, skip);
     if (!skip)
     {
@@ -240,6 +254,11 @@ bool mpeg_next(video_layout_fn *layout, bool show, uint32_t *ms)
     for (;;)
     {
         mpeg2_state_t state = mpeg2_parse(dec);
+#ifdef VIDEO_STATS
+        last_state = state;
+        if (state == STATE_PICTURE)
+            last_type = info->current_picture->flags & PIC_MASK_CODING_TYPE;
+#endif
         switch (state)
         {
         case STATE_BUFFER:
@@ -267,8 +286,11 @@ bool mpeg_next(video_layout_fn *layout, bool show, uint32_t *ms)
             bool ready = fb && fb->id && pic && !(pic->flags & PIC_FLAG_SKIP);
             if (ready)
             {
+                /* without a time of its own, a frame after the last shown,
+                   and one for each B picture skipped in between */
                 last_ms = (pic->flags & PIC_FLAG_TAGS) ? pic->tag
-                                                       : last_ms + frame_ms;
+                          : last_ms + frame_ms * (1 + skipped_b);
+                skipped_b = 0;
                 shown = fb->id;
                 if (show)
                     show_picture(layout, shown);
@@ -296,3 +318,17 @@ bool mpeg_redraw(video_layout_fn *layout)
 {
     return shown && show_picture(layout, shown);
 }
+
+#ifdef VIDEO_STATS
+/* The decoder's state, for a stall's line */
+void mpeg_debug(char *buf, size_t size)
+{
+    rb->snprintf(buf, size, "n=%d used=%d%d%d shown=%d last=%lu fms=%lu "
+                 "st=%d type=%d nomem=%d bad=%d wanti=%d y=%p/%p/%p",
+                 nframes, frames[0].used, frames[1].used, frames[2].used,
+                 shown ? (int)(shown - frames) : -1, (unsigned long)last_ms,
+                 (unsigned long)frame_ms, last_state, last_type, no_memory,
+                 bad_size, want_i, frames[0].yuv[0], frames[1].yuv[0],
+                 frames[2].yuv[0]);
+}
+#endif

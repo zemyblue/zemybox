@@ -32,11 +32,46 @@
 #include "plugin.h"
 #include "stats.h"
 #include "worker.h"
-#ifdef YP3_DEV
+#if defined(YP3_DEV) || defined(YP3_VIDEO_STATS)
 #include "mmio-sl6801.h"
 #endif
-#ifdef HAVE_DEVLOG
+#if defined(HAVE_DEVLOG)
 #define REPORT(...) rb->dev_msg("video", __VA_ARGS__)
+#elif defined(YP3_VIDEO_STATS)
+/* Lines gather here and go to the card at a file's end (or when full):
+ * a write while playing would itself take the time being measured */
+#define STATS_FILE "/videostats.txt"
+static char log_buf[2048];
+static size_t log_len;
+
+static void log_flush(void)
+{
+    if (!log_len)
+        return;
+    int fd = rb->open(STATS_FILE, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0)
+    {
+        rb->write(fd, log_buf, log_len);
+        rb->close(fd);
+    }
+    log_len = 0;
+}
+
+static void log_line(const char *fmt, ...)
+{
+    va_list ap;
+    if (log_len > sizeof(log_buf) - 200)
+        log_flush();
+    va_start(ap, fmt);
+    int n = rb->vsnprintf(log_buf + log_len, sizeof(log_buf) - log_len - 1,
+                          fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    log_len += MIN((size_t)n, sizeof(log_buf) - log_len - 2);
+    log_buf[log_len++] = '\n';
+}
+#define REPORT(...) log_line(__VA_ARGS__)
 #else
 #define REPORT(fmt, ...) DEBUGF("video " fmt "\n", __VA_ARGS__)
 #endif
@@ -57,17 +92,22 @@ static struct {
     volatile bool silent;
 } s;
 
-void stats_begin(void)
+void stats_begin(const char *path)
 {
     rb->memset(&s, 0, sizeof(s));
     s.low_frames = UINT32_MAX;
     s.start = s.last_report = *rb->current_tick;
     s.c1_base = worker_busy_us();
+#ifdef YP3_VIDEO_STATS
+    REPORT("== %s", path);
+#else
+    (void)path;
+#endif
 }
 
 uint32_t stats_us(void)
 {
-#ifdef YP3_DEV
+#if defined(YP3_DEV) || defined(YP3_VIDEO_STATS)
     return sl6801_us();
 #else
     return *rb->current_tick * (1000000 / HZ);
@@ -144,7 +184,7 @@ void stats_report(bool end, uint32_t shown, uint32_t dropped, uint32_t bad,
            (unsigned)(s.max[ST_VIDEO] + 500) / 1000, lcd / 10, lcd % 10,
            idle, extra);
     if (!ring_ms)
-        return;
+        goto out;
 
     /* the second core: its share of the time in the decoder, and this
        core's waiting for it */
@@ -169,4 +209,20 @@ void stats_report(bool end, uint32_t shown, uint32_t dropped, uint32_t bad,
            (unsigned)ring_ms, cpu, c1,
            (unsigned)(s.max[ST_READ] + 500) / 1000, (unsigned)s.stalls,
            latency_ms, delay_ms);
+out:
+#ifdef YP3_VIDEO_STATS
+    if (end)
+        log_flush();
+#endif
+    return;
+}
+
+void stats_note(const char *fmt, ...)
+{
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    rb->vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    REPORT("%s", line);
 }

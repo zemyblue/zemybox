@@ -45,7 +45,16 @@
 #define SEEK_DECODE_MAX 600     /* pictures decoded to reach a seek's */
 #define DELAY_STEP      20      /* ms */
 #define DELAY_MAX       500
+/* The sound's ring, as large as the memory left allows: it plays on alone
+ * while a picture decodes. 32 KiB (~185 ms at 44.1 kHz stereo, less the
+ * MPEG audio decoder's stack and queue) left MPEG-2 video's sound broken
+ * up on the YP3 (user test 2026-12-21); the album art's memory lent for
+ * the player's time gives room for more. */
+#ifdef YP3_SL6801
+#define RING_SIZE       (64 * 1024)
+#else
 #define RING_SIZE       (32 * 1024)
+#endif
 #define RING_MIN        (8 * 1024)
 #define MPEG_PIECE      (4 * 1024)     /* read at a time (libmpeg2 copies) */
 #define VBUF_MIN        (32 * 1024)
@@ -109,15 +118,22 @@ static struct {
     uint32_t shown, dropped, bad;
 } p;
 
-/* ---- memory: the plugin arena's rest, then the audio buffer ---- */
+/* ---- memory: the plugin arena's rest, the audio buffer, then the album
+ * art's (lent while the plugin runs: MPEG's frames and its MP2 sound did
+ * not both fit without it) ---- */
 
-static uint8_t *mem[2];
-static size_t mem_left[2];
+#ifdef HAVE_STATIC_ALBUMART
+#define MEM_AREAS 3
+#else
+#define MEM_AREAS 2
+#endif
+static uint8_t *mem[MEM_AREAS];
+static size_t mem_left[MEM_AREAS];
 
 void *player_alloc(size_t size)
 {
     size = ALIGN_UP(size, 4);
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < MEM_AREAS; i++)
     {
         if (mem_left[i] >= size)
         {
@@ -132,20 +148,33 @@ void *player_alloc(size_t size)
 
 static size_t largest_free(void)
 {
-    return MAX(mem_left[0], mem_left[1]) & ~3u;
+    size_t most = 0;
+    for (int i = 0; i < MEM_AREAS; i++)
+        most = MAX(most, mem_left[i]);
+    return most & ~3u;
 }
 
 static void memory_reset(void)
 {
     mem[0] = rb->plugin_get_buffer(&mem_left[0]);
+    /* the WPS skin's and the icons' memory too, while the player runs */
+    rb->plugin_lend_ui_memory();
     mem[1] = rb->plugin_get_audio_buffer(&mem_left[1]);
-    for (int i = 0; i < 2; i++)
+#ifdef HAVE_STATIC_ALBUMART
+    mem[2] = rb->plugin_get_albumart_buffer(&mem_left[2]);
+#endif
+    for (int i = 0; i < MEM_AREAS; i++)
     {
         uint8_t *aligned = (uint8_t *)ALIGN_UP((uintptr_t)mem[i], 4);
         size_t pad = aligned - mem[i];
         mem[i] = aligned;
         mem_left[i] = mem_left[i] > pad ? mem_left[i] - pad : 0;
     }
+#ifdef VIDEO_STATS
+    stats_note("areas %lu/%lu/%lu", (unsigned long)mem_left[0],
+               (unsigned long)mem_left[1],
+               (unsigned long)(MEM_AREAS > 2 ? mem_left[MEM_AREAS - 1] : 0));
+#endif
 }
 
 /* ---- clock ---- */
@@ -247,10 +276,18 @@ static void draw_osd(void)
     p.osd_drawn = osd_draw(&s);
 }
 
+#ifdef VIDEO_STATS
+static uint32_t feeds;          /* feed() calls since the last picture */
+#endif
+
 /* Feed MPEG data on. Returns false at the end. */
 static bool feed(void)
 {
     struct packet pk;
+
+#ifdef VIDEO_STATS
+    feeds++;
+#endif
 
     if (vs.left == 0)
     {
@@ -341,9 +378,23 @@ static void next_picture(void)
     int skipped;
     if (!decode_next(from, MAX_LATE - p.late_run, &ms, &skipped))
     {
+#ifdef VIDEO_STATS
+        stats_note("vend shown=%lu feeds=%lu clk=%lu fend=%d took=%lums",
+                   (unsigned long)p.shown, (unsigned long)feeds,
+                   (unsigned long)clock_ms(), p.fed_end,
+                   (unsigned long)((stats_us() - t0) / 1000));
+#endif
         p.video_end = true;
         return;
     }
+#ifdef VIDEO_STATS
+    if (stats_us() - t0 > 500000)
+        stats_note("slow pic=%lu shown=%lu feeds=%lu took=%lums",
+                   (unsigned long)ms, (unsigned long)p.shown,
+                   (unsigned long)feeds,
+                   (unsigned long)((stats_us() - t0) / 1000));
+    feeds = 0;
+#endif
     p.dropped += skipped;
     p.late_run = skipped ? p.late_run + skipped : 0;
     p.pending = true;
@@ -364,6 +415,49 @@ static void present(void)
     p.pending = false;
     p.shown++;
 }
+
+#ifdef VIDEO_STATS
+void mpeg_debug(char *buf, size_t size);
+int mpeg_frames(void);
+
+/* No new picture for a second while playing: the state then, 1, 5 and 9 s
+ * in (a measurement build's /videostats.txt) */
+static void stall_check(bool running)
+{
+    static uint32_t last_shown;
+    static long since;
+    static int dumps;
+
+    if (!running || p.shown != last_shown || !since)
+    {
+        last_shown = p.shown;
+        since = *rb->current_tick;
+        dumps = 0;
+        return;
+    }
+    if (dumps >= 3 ||
+        TIME_BEFORE(*rb->current_tick, since + HZ + dumps * 4 * HZ))
+        return;
+    dumps++;
+    char m[160];
+    m[0] = 0;
+    if (video_streamed())
+        mpeg_debug(m, sizeof(m));
+    stats_note("stall shown=%lu pend=%d pms=%lu clk=%lu aclk=%d vend=%d "
+               "fend=%d late=%d bad=%lu feeds=%lu vleft=%lu voff=%ld "
+               "ring=%lu mem=%lu/%lu",
+               (unsigned long)p.shown, p.pending,
+               (unsigned long)p.pending_ms, (unsigned long)clock_ms(),
+               p.audio_clock, p.video_end, p.fed_end, p.late_run,
+               (unsigned long)p.bad, (unsigned long)feeds,
+               (unsigned long)vs.left, (long)rb->lseek(vs.fd, 0, SEEK_CUR),
+               (unsigned long)(atrack >= 0 ? sound_ring_ms() : 0),
+               (unsigned long)mem_left[0], (unsigned long)mem_left[1]);
+    stats_note("stall mpeg %s", m);
+}
+#else
+#define stall_check(running) do { } while (0)
+#endif
 
 /* The picture on screen again, with the OSD as it is now */
 static void refresh(void)
@@ -977,15 +1071,35 @@ static void setup_audio(void)
         }
         return;
     }
+    /* what each memory area had left, for the message when it is short */
+    size_t left[MEM_AREAS];
+    for (int i = 0; i < MEM_AREAS; i++)
+        left[i] = mem_left[i];
     audio_work_max = work;
     audio_work = player_alloc(work);
     audio_ring_size = MIN(largest_free(), RING_SIZE);
     audio_ring = player_alloc(audio_ring_size);
+#ifdef VIDEO_STATS
+    stats_note("mem work=%lu ring=%lu frames=%d left=%lu/%lu/%lu",
+               (unsigned long)work, (unsigned long)audio_ring_size,
+               video_streamed() ? mpeg_frames() : 0,
+               (unsigned long)left[0], (unsigned long)left[1],
+               (unsigned long)(MEM_AREAS > 2 ? left[MEM_AREAS - 1] : 0));
+#endif
     if (!audio_work || !audio_ring || audio_ring_size < RING_MIN ||
         !sound_init(&movie.tracks[pick].u.a, audio_ring, audio_ring_size,
                     audio_work, work))
     {
-        osd_toast("Not enough memory for the sound");
+        /* short enough for the one toast line: "No sound 22K: 3+1+0K",
+         * the KiB needed (work + the shortest ring) and each area's left */
+        char msg[48];
+        int n = rb->snprintf(msg, sizeof(msg), "No sound %uK:",
+                             (unsigned)((work + RING_MIN + 1023) / 1024));
+        for (int i = 0; i < MEM_AREAS && n < (int)sizeof(msg); i++)
+            n += rb->snprintf(msg + n, sizeof(msg) - n, "%s%u%s",
+                              i ? "+" : " ", (unsigned)(left[i] / 1024),
+                              i == MEM_AREAS - 1 ? "K" : "");
+        osd_toast(msg);
         return;
     }
     atrack = pick;
@@ -1007,6 +1121,7 @@ static enum result play(uint32_t start, const char *path)
     for (;;)
     {
         bool running = !p.paused && !p.scan_dir;
+        stall_check(running);
         if (running)
             stats_report(false, p.shown, p.dropped, p.bad,
                          atrack >= 0 ? sound_ring_ms() : 0,
@@ -1020,7 +1135,10 @@ static enum result play(uint32_t start, const char *path)
         if (running && !p.pending && !p.video_end)
             next_picture();
 
-        long timeout = HZ / 10;
+        /* with sound, back soon to fill its ring: a 26 KiB one holds
+         * ~150 ms, and a 100 ms wait between pictures 200 ms apart (B
+         * pictures skipped) left it empty at each (YP3 test 2026-12-21) */
+        long timeout = atrack >= 0 && running ? HZ / 50 : HZ / 10;
         if (running && p.pending)
         {
             int32_t wait = p.pending_ms - clock_ms();
@@ -1427,7 +1545,7 @@ static enum result play_file(const char *path)
     backlight_ignore_timeout();
     boost(true);
 
-    stats_begin();
+    stats_begin(path);
     r = play(saved, path);
     stats_report(true, p.shown, p.dropped, p.bad,
                  atrack >= 0 ? sound_ring_ms() : 0,

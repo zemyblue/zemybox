@@ -315,8 +315,11 @@ static int sequence_ext (mpeg2dec_t * mpeg2dec)
 
     sequence->vbv_buffer_size |= buffer[4] << 21;
 
+    /* frame_rate_extension_n is bits 6-5 of the byte, _d bits 4-0
+     * (13818-2 6.2.2.3); >> 2 read n wrongly, so 15 fps (25 * 3 / 5)
+     * came out as 10 fps (25 * 2 / 5) */
     sequence->frame_period =
-        sequence->frame_period * ((buffer[5]&31)+1) / (((buffer[5]>>2)&3)+1);
+        sequence->frame_period * ((buffer[5]&31)+1) / (((buffer[5]>>5)&3)+1);
 
     mpeg2dec->ext_state = SEQ_DISPLAY_EXT;
 

@@ -369,6 +369,22 @@ struct gui_wps *skin_get_gwps(enum skinnable_screens skin, enum screen_type scre
 }
 
 #ifdef YP3_SL6801
+/* A plugin wants the memory (the video player: its third MPEG frame and
+ * the sound's ring did not fit): the WPS skin's images, fonts and tree go,
+ * and skin_load_deferred() loads it again when the plugin has ended */
+void skin_unload_wps(void)
+{
+    if (!skins_initialised)
+        return;
+    FOR_NB_SCREENS(i)
+    {
+        skin_reset_buffers(WPS, i);
+        gui_skin_reset(&skins[WPS][i]);
+        skins[WPS][i].gui_wps.display = &screens[i];
+    }
+    wps_deferred = true;
+}
+
 /* Load the WPS skin left out at boot. Called from the main menu once it is
  * drawn, and before any other screen opens. Not while playing: the skin is
  * parsed in the codec's arena, so it waits for the next call. Tried once. */

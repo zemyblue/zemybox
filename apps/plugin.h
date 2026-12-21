@@ -180,7 +180,7 @@ int plugin_open(const char *plugin, const char *parameter);
  * when this happens please take the opportunity to sort in
  * any new functions "waiting" at the end of the list.
  */
-#define PLUGIN_API_VERSION 287
+#define PLUGIN_API_VERSION 288
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */
 
@@ -1066,6 +1066,14 @@ struct plugin_api {
      * number, for a plugin that hands the event on only after freeing
      * its memory */
     intptr_t (*button_event_data)(void);
+#ifdef HAVE_STATIC_ALBUMART
+    /* the album art bitmap's memory, the plugin's until it exits */
+    void* (*plugin_get_albumart_buffer)(size_t *buffer_size);
+#endif
+    /* The WPS skin's and the menu icons' memory into the audio buffer
+     * (call before plugin_get_audio_buffer()): loaded again at the exit.
+     * Not where those are unused anyway (a no-op) */
+    void (*plugin_lend_ui_memory)(void);
 };
 
 /* plugin header */

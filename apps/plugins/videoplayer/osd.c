@@ -948,6 +948,25 @@ static void draw_toast(int y)
     text_n(x + 6, y + 3, o.toast, -1, TEXT, w - 9);
 }
 
+/* Has any of the lines a glyph that glyph() takes from the UI font? */
+static bool caption_uses_ui_font(const char **lines, const int *lens, int n)
+{
+    for (int i = 0; i < n; i++)
+    {
+        const unsigned char *p = (const unsigned char *)lines[i];
+        const unsigned char *end = p + lens[i];
+        while (p < end && *p)
+        {
+            ucschar_t ch;
+            p = rb->utf8decode(p, &ch);
+            ch = fold(ch);
+            if (ch < 32 || ch >= 127)
+                return true;
+        }
+    }
+    return false;
+}
+
 /* Up to 4 lines centred, their bottom at y */
 static void draw_caption(const char *cue, int y)
 {
@@ -971,10 +990,24 @@ static void draw_caption(const char *cue, int y)
         n = wrap(flow, maxw, lines, lens, 4);
     }
 
+    /* A line's rows from its glyph() y: the 9-row font's, else from the
+     * UI font's ascent and height too, when the cue has its glyphs (Hangul
+     * from the 13 px Korean font overlapped at a 10 px step, user report
+     * 2026-12-20). One pixel more between lines for the outlines. */
+    int top = 0, bot = 9;
+    if (caption_uses_ui_font(lines, lens, n))
+    {
+        struct font *pf = rb->font_get(FONT_UI);
+        top = MIN(top, 7 - pf->ascent);
+        bot = MAX(bot, 7 - pf->ascent + (int)pf->height);
+    }
+    int step = bot - top + (top < 0 || bot > 9 ? 2 : 1);
+
     for (int i = 0; i < n; i++)
     {
         int w = MIN(text_width_n(lines[i], lens[i]), maxw);
-        text_outlined((W - w) / 2, y - (n - i) * 10 + 1, lines[i], lens[i], TEXT);
+        text_outlined((W - w) / 2, y - (n - 1 - i) * step - bot, lines[i],
+                      lens[i], TEXT);
     }
 }
 
