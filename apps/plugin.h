@@ -180,7 +180,7 @@ int plugin_open(const char *plugin, const char *parameter);
  * when this happens please take the opportunity to sort in
  * any new functions "waiting" at the end of the list.
  */
-#define PLUGIN_API_VERSION 286
+#define PLUGIN_API_VERSION 287
 
 /* 239 Marks the removal of ARCHOS HWCODEC and CHARCELL */
 
@@ -1062,6 +1062,10 @@ struct plugin_api {
 #ifdef HAVE_BLUETOOTH
     int (*pcm_sink_latency_ms)(void);
 #endif
+    /* button_get_data() for every target: a SYS_USB_CONNECTED's sequence
+     * number, for a plugin that hands the event on only after freeing
+     * its memory */
+    intptr_t (*button_event_data)(void);
 };
 
 /* plugin header */

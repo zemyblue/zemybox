@@ -590,13 +590,41 @@ static bool is_play_key(long button)
     return false;
 }
 
+/* USB plugged in: its sequence number, kept for the USB screen, which runs
+ * only after the player has let go of the memory (usb_hand_over) */
+static intptr_t usb_seq;
+
 /* The core's handling of an event, but not of the play keys: the music's
- * resume would find the audio buffer taken (an OOM splash) */
+ * resume would find the audio buffer taken (an OOM splash). Nor of USB here:
+ * the USB screen would run while this player holds the whole heap and the
+ * second core still decodes into it, and mass storage, finding no room for
+ * its buffer, panicked ("usb_storage_init_connection(): OOM") and left the
+ * player stuck (YP3, 2026-12-21). The caller quits; plugin_start frees the
+ * memory, then hands the event on. */
 static long default_event(long button)
 {
     if (is_play_key(button))
         return 0;
+    if (button == SYS_USB_CONNECTED)
+    {
+        usb_seq = rb->button_event_data();
+        return SYS_USB_CONNECTED;
+    }
     return rb->default_event_handler(button);
+}
+
+/* After every track is closed: frees the heap, then runs the USB screen
+ * for the connect default_event() held back */
+static void usb_hand_over(void)
+{
+    long button;
+
+    rb->plugin_release_audio_buffer();
+    rb->button_queue_post(SYS_USB_CONNECTED, usb_seq);
+    do
+        button = rb->button_get(true);
+    while (button != SYS_USB_CONNECTED);
+    rb->default_event_handler(button);
 }
 
 /* Wait for a button with the OSD kept moving */
@@ -1457,5 +1485,7 @@ enum plugin_status plugin_start(const void *parameter)
             break;
     }
     configfile_save(CFG_FILE, config, ARRAYLEN(config), CFG_VERSION);
+    if (status == PLUGIN_USB_CONNECTED)
+        usb_hand_over();
     return status;
 }

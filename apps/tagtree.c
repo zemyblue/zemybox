@@ -132,7 +132,34 @@ enum variables {
 #else
 #define UNIQBUF_SIZE (64*1024)
 #endif
+#ifdef TAGCACHE_LOWMEM
+/* In the heap only while a list is read (retrieve_entries): 8 KiB of .bss
+ * there was 8 KiB less heap for themes and playback at all times
+ * (2026-12-21). Locked: the search holds the pointer across yields. */
+static int uniqbuf_handle;
+
+static void *uniqbuf_get(void)
+{
+    if (uniqbuf_handle <= 0)
+        uniqbuf_handle = core_alloc_ex(UNIQBUF_SIZE, &buflib_ops_locked);
+    if (uniqbuf_handle <= 0)
+    {
+        uniqbuf_handle = 0;
+        return NULL;
+    }
+    return core_get_data(uniqbuf_handle);
+}
+
+static void uniqbuf_release(void)
+{
+    if (uniqbuf_handle > 0)
+        uniqbuf_handle = core_free(uniqbuf_handle);
+}
+#else
 static uint32_t uniqbuf[UNIQBUF_SIZE / sizeof(uint32_t)];
+#define uniqbuf_get() ((void *)uniqbuf)
+#define uniqbuf_release() do { } while (0)
+#endif
 
 #define MAX_TAGS 5
 #define MAX_MENU_ID_SIZE 32
@@ -1787,8 +1814,11 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
     if (!tagcache_search(&tcs, tag))
         return -1;
 
-    /* Prevent duplicate entries in the search list. */
-    tagcache_search_set_uniqbuf(&tcs, uniqbuf, UNIQBUF_SIZE);
+    /* Prevent duplicate entries in the search list (without the memory
+     * for it, a list may show a value twice) */
+    void *ubuf = uniqbuf_get();
+    if (ubuf)
+        tagcache_search_set_uniqbuf(&tcs, ubuf, UNIQBUF_SIZE);
 
     if (level || is_basename|| csi->clause_count[0] || TAGCACHE_IS_NUMERIC(tag))
         sort = true;
@@ -2007,6 +2037,7 @@ static int retrieve_entries(struct tree_context *c, int offset, bool init)
 
                     logf("format_str() failed");
                     tagcache_search_finish(&tcs);
+                    uniqbuf_release();
                     tree_unlock_cache(c);
                     core_unpin(tagtree_handle);
                     return 0;
@@ -2059,6 +2090,7 @@ entry_skip_formatter:
             if (!show_search_progress(false, total_count, 0, 0))
             {   /* user aborted */
                 tagcache_search_finish(&tcs);
+                uniqbuf_release();
                 tree_unlock_cache(c);
                 core_unpin(tagtree_handle);
                 return current_entry_count;
@@ -2084,6 +2116,7 @@ entry_skip_formatter:
     if (!init)
     {
         tagcache_search_finish(&tcs);
+        uniqbuf_release();
         tree_unlock_cache(c);
         core_unpin(tagtree_handle);
         return current_entry_count;
@@ -2097,6 +2130,7 @@ entry_skip_formatter:
     }
 
     tagcache_search_finish(&tcs);
+    uniqbuf_release();
     tree_unlock_cache(c);
     core_unpin(tagtree_handle);
 
