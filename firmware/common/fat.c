@@ -848,6 +848,69 @@ static bool fatlong_parse_finish(struct fatlong_parse_state *lnparse,
     return true;
 }
 
+/* Points on files' cluster chains, every FAT_ANCHOR_STEP-th cluster, kept
+ * as seeks and reads pass them: a seek back (or to where another handle
+ * has been) walks on from the nearest one before instead of from the
+ * file's start. In a 2-hour film on 4 KB clusters, one step back in its
+ * index at the end walked 80,000 clusters, ~3 s (YP3, 2026-12-22). Any
+ * change to a FAT clears them all, and so do mount and unmount. Threads
+ * switch only where they wait, and nothing here waits. */
+#define FAT_ANCHORS     128
+#define FAT_ANCHOR_STEP 1024
+static struct fat_anchor
+{
+    long first;                 /* the chain's first cluster, 0: unused */
+    long num;                   /* this cluster's place in it */
+    long cluster;
+#ifdef HAVE_MULTIVOLUME
+    int volume;
+#endif
+} fat_anchors[FAT_ANCHORS];
+static unsigned int fat_anchor_next;
+
+static void anchors_clear(void)
+{
+    memset(fat_anchors, 0, sizeof(fat_anchors));
+}
+
+static void anchor_put(IF_MV(int volume,) long first, long num, long cluster)
+{
+    if (first <= 0 || num <= 0 || num % FAT_ANCHOR_STEP)
+        return;
+    for (int i = 0; i < FAT_ANCHORS; i++)
+    {
+        const struct fat_anchor *a = &fat_anchors[i];
+        if (a->first == first && a->num == num IF_MV(&& a->volume == volume))
+            return;
+    }
+    struct fat_anchor *a = &fat_anchors[fat_anchor_next++ % FAT_ANCHORS];
+    a->first = first;
+    a->num = num;
+    a->cluster = cluster;
+#ifdef HAVE_MULTIVOLUME
+    a->volume = volume;
+#endif
+}
+
+/* The anchor furthest along the chain at or before num, if past after */
+static bool anchor_get(IF_MV(int volume,) long first, long num, long after,
+                       long *anum, long *acluster)
+{
+    long best = after;
+    for (int i = 0; i < FAT_ANCHORS; i++)
+    {
+        const struct fat_anchor *a = &fat_anchors[i];
+        if (a->first == first && a->num <= num && a->num > best
+            IF_MV(&& a->volume == volume))
+        {
+            best = a->num;
+            *acluster = a->cluster;
+        }
+    }
+    *anum = best;
+    return best > after;
+}
+
 static unsigned long cluster2sec(struct bpb *fat_bpb, long cluster)
 {
     long zerocluster = 2;
@@ -943,6 +1006,7 @@ static long find_free_cluster16(struct bpb *fat_bpb, long startcluster)
 static int update_fat_entry16(struct bpb *fat_bpb, unsigned long entry,
                               unsigned long val)
 {
+    anchors_clear();
     unsigned long sector = entry / CLUSTERS_PER_FAT16_SECTOR;
     unsigned long offset = entry % CLUSTERS_PER_FAT16_SECTOR;
 
@@ -1105,6 +1169,7 @@ static long find_free_cluster32(struct bpb *fat_bpb, long startcluster)
 static int update_fat_entry32(struct bpb *fat_bpb, unsigned long entry,
                               unsigned long val)
 {
+    anchors_clear();
     unsigned long sector = entry / CLUSTERS_PER_FAT_SECTOR;
     unsigned long offset = entry % CLUSTERS_PER_FAT_SECTOR;
 
@@ -2679,6 +2744,9 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
                 sector = cluster2sec(fat_bpb, cluster) - 1;
                 clusternum++;
                 sectornum = 0;
+                if (!write)
+                    anchor_put(IF_MV(file->volume,) file->firstcluster,
+                               clusternum, cluster);
 
                 /* jumped clusters right at start? */
                 if (!count)
@@ -2806,12 +2874,20 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
             goto seek_done;
         }
 
+        long fromnum = 0, anum, acluster;
         if (filestr->clusternum && clusternum >= filestr->clusternum)
         {
             /* seek forward from current position */
             cluster = filestr->lastcluster;
-            numclusters -= filestr->clusternum;
+            fromnum = filestr->clusternum;
         }
+        if (anchor_get(IF_MV(file->volume,) file->firstcluster, clusternum,
+                       fromnum, &anum, &acluster))
+        {
+            cluster = acluster;     /* nearer: on from an anchor */
+            fromnum = anum;
+        }
+        numclusters -= fromnum;
 
         for (long i = 0; i < numclusters; i++)
         {
@@ -2823,6 +2899,8 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
                        "(sector %lu, cluster %ld)\n", seeksector, i);
                 FAT_ERROR(FAT_SEEK_EOF);
             }
+            anchor_put(IF_MV(file->volume,) file->firstcluster,
+                       fromnum + i + 1, cluster);
         }
 
         sector = cluster2sec(fat_bpb, cluster) + sectornum;
@@ -3035,6 +3113,8 @@ int fat_mount(IF_MV(int volume,) IF_MD(int drive,) unsigned long startsector)
     if (fat_bpb->mounted)
         FAT_ERROR(-1); /* double mount */
 
+    anchors_clear();
+
     /* fill-in basic info first */
     fat_bpb->startsector = startsector;
 #ifdef HAVE_MULTIVOLUME
@@ -3074,6 +3154,8 @@ int fat_unmount(IF_MV_NONVOID(int volume))
     struct bpb * const fat_bpb = FAT_BPB(volume);
     if (!fat_bpb)
         return -1; /* not mounted */
+
+    anchors_clear();
 
     /* free the entries for this volume */
     cache_discard(IF_MV(fat_bpb));
