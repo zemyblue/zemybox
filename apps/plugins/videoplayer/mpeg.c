@@ -40,6 +40,11 @@ static uint8_t *fake_yuv[3];            /* a skipped B picture's "buffer" */
 static bool want_i;                     /* skip until an I picture */
 static int refs;                        /* I/P pictures decoded since then */
 static uint32_t last_ms, frame_ms = 40;
+/* the shown picture's time and a frame's, in the sequence header's 27 MHz
+   ticks: a frame of 15 fps is 66.67 ms, and adding a whole 66 ms a picture
+   put the pictures 1% ahead of the sound (YP3, 2026-12-22) */
+static uint64_t last_27m;
+static uint32_t frame_27m = 40 * 27000;
 static int skipped_b;                   /* B pictures skipped since one shown */
 static const struct frame *shown;      /* the last picture shown */
 static int width, cwidth;               /* coded sizes of the shown one */
@@ -138,7 +143,10 @@ static bool setup_frames(const mpeg2_sequence_t *seq)
     if (nframes == 2)
         add_frame();
     if (seq->frame_period)
+    {
         frame_ms = MAX(seq->frame_period / 27000, 1u);
+        frame_27m = seq->frame_period;
+    }
     return true;
 }
 
@@ -304,8 +312,11 @@ bool mpeg_next(video_layout_fn *layout, bool show, uint32_t *ms)
             {
                 /* without a time of its own, a frame after the last shown,
                    and one for each B picture skipped in between */
-                last_ms = (pic->flags & PIC_FLAG_TAGS) ? pic->tag
-                          : last_ms + frame_ms * (1 + skipped_b);
+                if (pic->flags & PIC_FLAG_TAGS)
+                    last_27m = (uint64_t)pic->tag * 27000;
+                else
+                    last_27m += (uint64_t)frame_27m * (1 + skipped_b);
+                last_ms = last_27m / 27000;
                 skipped_b = 0;
                 shown = fb->id;
                 if (show)

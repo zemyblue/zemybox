@@ -47,22 +47,40 @@ bool demux_read_at(int fd, uint32_t pos, void *buf, uint32_t len)
            file_read(fd, buf, len) == (ssize_t)len;
 }
 
-/* A sector-aligned window on the file: every handle reads the same file */
+/* A window on the file: every handle reads the same file */
+#define WIN_SIZE    1024
 static struct {
     uint32_t pos, len;
-    uint8_t buf[1024];
+    uint8_t buf[WIN_SIZE];
 } win;
+
+static bool win_fill(int fd, uint32_t base)
+{
+    ssize_t got = -1;
+    if (rb->lseek(fd, base, SEEK_SET) == (off_t)base)
+        got = file_read(fd, win.buf, WIN_SIZE);
+    win.pos = base;
+    win.len = got > 0 ? got : 0;
+    return got > 0;
+}
 
 const uint8_t *demux_peek(int fd, uint32_t pos, uint32_t n)
 {
     if (pos < win.pos || pos + n > win.pos + win.len)
     {
-        uint32_t base = pos & ~511u;
-        ssize_t got = -1;
-        if (rb->lseek(fd, base, SEEK_SET) == (off_t)base)
-            got = file_read(fd, win.buf, sizeof(win.buf));
-        win.pos = base;
-        win.len = got > 0 ? got : 0;
+        /* 1 KB-aligned, so a window never crosses a 4 KB (cluster) line:
+           the chunk's data is then read from behind where the window
+           ended, and a seek back into the cluster before makes FAT walk
+           the cluster chain from the file's start - in a long film,
+           thousands of clusters every second or two. Always a whole
+           1 KB: a single-sector read before a 4 KB line came back short
+           on the YP3 (2026-12-22). */
+        uint32_t base = pos & ~(WIN_SIZE - 1u);
+        if (pos + n > base + WIN_SIZE)
+            base = pos & ~511u;
+        win_fill(fd, base);
+        if (pos + n > win.pos + win.len && base != (pos & ~511u))
+            win_fill(fd, pos & ~511u);  /* short: as it was before */
         if (pos + n > win.pos + win.len)
             return NULL;
     }

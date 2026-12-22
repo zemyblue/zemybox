@@ -2790,6 +2790,22 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
 
         long numclusters = clusternum;
 
+        if (file->firstcluster > 0 && filestr->clusternum &&
+            clusternum + 1 == filestr->clusternum &&
+            sectornum == fat_bpb->bpb_secperclus - 1)
+        {
+            /* the first sector of the current cluster: "the sector before"
+               is in the cluster before, which only a walk from the file's
+               start finds - in a long film read from two places, thousands
+               of clusters a second or two. Stand before this cluster's first
+               sector instead, as a file's start does (YP3, 2026-12-22) */
+            cluster    = filestr->lastcluster;
+            clusternum = filestr->clusternum;
+            sectornum  = FAT_FILE_RW_VAL;
+            sector     = cluster2sec(fat_bpb, cluster) - 1;
+            goto seek_done;
+        }
+
         if (filestr->clusternum && clusternum >= filestr->clusternum)
         {
             /* seek forward from current position */
@@ -2812,6 +2828,7 @@ int fat_seek(struct fat_filestr *filestr, unsigned long seeksector)
         sector = cluster2sec(fat_bpb, cluster) + sectornum;
     }
 
+seek_done:
     DEBUGF("%s(%lx, %lx) == %lx, %lx, %lx\n", __func__,
            file->firstcluster, seeksector, cluster, sector, sectornum);
 
