@@ -2,24 +2,26 @@
 # name under it, the selected one's name in yellow. Every other list is drawn
 # the built-in way (%Lb(none,...)). The status icons are the playback screen's
 # (the built-in bar, %wi, stops skinned lists from drawing).
-# Icons: menu-32.bmp, eleven 32x32 tiles with Tango icons (public domain, from
+# Icons: menu-32.bmp, nine 32x32 tiles with Tango icons (public domain, from
 # icons/tango_icons.32x32.bmp) in main menu order, picked by the item's icon
 # (%LI: Icon_file_view_menu 29, Icon_Audio 0, Icon_Playback_menu 25,
 # Icon_Submenu_Entered 20, Icon_Recording 21, Icon_Radio_screen 28,
-# Icon_Playlist 2, Icon_Plugin 9, Icon_System_menu 24, and 18 for Bluetooth
+# Icon_Plugin 9 and 18 for Bluetooth
 # (root_menu.c); see apps/gui/icon.h). The Bluetooth and recording (a microphone)
 # icons are drawn for this theme, and the video tile (Icon_Display_menu 26,
 # tools/yp3/menu_video_tile.py).
 # Names are short so three Korean letters fit a 42 px cell: database = 음악,
-# resume playback = 재생, playlists = 목록, plugins = 도구, Bluetooth = 연결,
-# videos = 영상. Past nine items the grid scrolls a row at a time.
+# resume playback = 재생, plugins = 도구, Bluetooth = 연결,
+# videos = 영상. Past nine items the grid scrolls a row at a time. The
+# playlists (Icon_Playlist 2) and System (Icon_System_menu 24) tiles were
+# taken out with Playlists from the main menu (2026-12-22): 4 KB less.
 %Fl(2,11-Galmuri9-Latin.fnt)
 %xl(L,st-lock.bmp,0,0)
 %xl(P,st-play.bmp,0,0,5)
 %xl(T,st-batt.bmp,0,0)
 %xl(btr,bt-128x160x16.bmp,0,0,3)
 %xl(btb,bb-128x160x16.bmp,0,0,6)
-%xl(G,menu-32.bmp,0,0,11)
+%xl(G,menu-32.bmp,0,0,9)
 %xl(I,__list_icons__,0,0)
 %?if(%cs,=,1)<%Lb(tile,42,48,tile)%VI(grid)|%Lb(none,1,1)%VI(list)%Vd(t)>
 
@@ -54,6 +56,6 @@
 #anything out of range take the last branch. One level instead of ten
 #nested %?if: the nesting made this file slow to parse at boot.
 %Vl(tile,5,1,32,32,-)%Vb(000000)
-%?LI<|%xd(G,7)|||||||%xd(G,8)|||||||||%xd(G,10)||%xd(G,4)|%xd(G,5)|||%xd(G,9)|%xd(G,3)|%xd(G,11)||%xd(G,6)|%xd(G,1)|%xd(G,2)>
+%?LI<||||||||%xd(G,7)|||||||||%xd(G,8)||%xd(G,4)|%xd(G,5)||||%xd(G,3)|%xd(G,9)||%xd(G,6)|%xd(G,1)|%xd(G,2)>
 %Vl(tile,0,34,42,14,1)%Vf(ffffff)%Vb(000000)
 %?Lc<%Vs(color,ffd200)|>%ac%s%?LI<|목록|||||||도구|||||||||연결||설정|녹음|||시스템|재생|영상||라디오|파일|음악>
