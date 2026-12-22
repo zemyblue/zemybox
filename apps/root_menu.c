@@ -948,16 +948,16 @@ void root_menu_set_default(void* setting, void* defaultval)
     root_menu_.callback_and_desc = &root_menu_desc;
 
 #ifdef YP3_SL6801
-    /* The music build's main menu, a 3x3 grid in its theme that scrolls a
-     * row at a time past nine items (gui/list.c): music, playback,
-     * playlists / files, videos, radio / recording, Bluetooth, settings /
-     * plugins (user, 2026-12-20). System is under Settings. No bookmarks or
+    /* The music build's main menu, a 3x3 grid in its theme (it scrolls a
+     * row at a time past nine items, gui/list.c): music, playback, videos /
+     * files, recording, radio / plugins, Bluetooth, settings (user,
+     * 2026-12-22; Playlists left out: saved ones open from the Playlists
+     * folder in Files). System is under Settings. No bookmarks or
      * shortcuts: they show only once some exist, as a tile with no icon */
     static const struct menu_item_ex * const yp3_default[] = {
-        &db_browser, &wps_item, &playlists,
-        &file_browser, &video_item, &fm,
-        &rec, &bt_item, &menu_,
-        &rocks_browser,
+        &db_browser, &wps_item, &video_item,
+        &file_browser, &rec, &fm,
+        &rocks_browser, &bt_item, &menu_,
     };
     for (i=0; i<ARRAYLEN(yp3_default); i++)
         root_menu__[i] = (struct menu_item_ex *)yp3_default[i];
