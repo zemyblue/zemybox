@@ -93,6 +93,7 @@ int demux_open(struct movie *m, int fd)
 
     rb->memset(m, 0, sizeof(*m));
     m->video = -1;
+    m->index_fd = -1;
     win.len = 0;
     m->file_size = rb->ffilesize(fd);
     if (!demux_read_at(fd, 0, h, sizeof(h)))
