@@ -25,5 +25,8 @@
 /* Memory for the playback of one file (freed all at once when it ends):
  * the plugin arena's rest, then the audio buffer. NULL if none is left. */
 void *player_alloc(size_t size);
+/* Memory to use during a seek only: the video's packet buffer, which a
+ * seek empties (NULL before there is one) */
+void *player_scratch(size_t *size);
 
 #endif

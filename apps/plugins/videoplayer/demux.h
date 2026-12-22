@@ -111,6 +111,15 @@ struct avi_info {
     } audio[MAX_TRACKS];        /* by track index */
 };
 
+/* Where the streams were at a resume point, saved with it so that resuming
+ * needs no index (ops->hint makes it, ops->seek to ms uses it) */
+#define HINT_WORDS  6
+struct resume_hint {
+    bool set;
+    uint32_t ms;
+    uint32_t w[HINT_WORDS];
+};
+
 struct avi_cursor {
     uint16_t id;                /* stream number as two ASCII digits */
     uint32_t pos;               /* next chunk header */
@@ -226,6 +235,9 @@ struct movie {
     int vextra_len;
     int nchapters;
     uint32_t chapters[MAX_CHAPTERS];    /* their start, ms */
+    int index_fd;               /* a handle on the file that no stream
+                                   reads, for an index at its end; -1 */
+    struct resume_hint hint;    /* where a resume point's streams were */
     union {
         struct avi_info avi;
         struct mkv_info mkv;
@@ -254,6 +266,8 @@ struct demux_ops {
                  struct stream *t, uint32_t ms, uint32_t *at);
     /* Where s reads in the file */
     uint32_t (*tell)(const struct stream *s);
+    /* Fill h for a resume at ms; false (or NULL) if it can't */
+    bool (*hint)(const struct movie *m, uint32_t ms, struct resume_hint *h);
 };
 
 extern const struct demux_ops avi_ops, mkv_ops, mp4_ops;

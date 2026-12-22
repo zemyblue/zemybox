@@ -20,6 +20,7 @@
 #include "plugin.h"
 #include "videoplayer.h"
 #include "demux.h"
+#include "stats.h"
 
 #define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | \
                          ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
@@ -40,6 +41,20 @@ static struct check {
 } *idx_checks;                  /* in the player's memory */
 static uint32_t idx_nchecks, idx_cap;
 static uint16_t idx_aid;
+/* What follows the first 'movi' (idx1) is read at the first seek, not at
+ * the start: in a long film it is at the file's end, and reaching it
+ * walked 80,000 clusters of the card's FAT, ~3 s (YP3, 2026-12-22) */
+static uint32_t tail_pos;       /* 0 once read */
+
+/* For resume hints: the last video keyframes and audio chunks read (in
+ * the first 'movi'), as a cursor put on them would be */
+#define KEY_RING    8
+#define AUD_RING    64          /* every AUD_EVERY-th chunk: 13 s of MP2 */
+#define AUD_EVERY   8
+static struct { uint32_t pos, count; } keys[KEY_RING];
+static struct { uint32_t pos, count, bytes; } auds[AUD_RING];
+static uint32_t nkeys, nauds;
+static int aud_track;
 
 /* Chunk padding: none (a list's own end), to an even size as RIFF says,
  * or to 4 bytes (the movi chunks of a player maker's converter) */
@@ -124,12 +139,15 @@ static void parse_hdrl(struct movie *m, int fd, uint32_t pos, uint32_t end,
 }
 
 /* Find what idx1 offsets are relative to: the 'movi' fourcc (as the
- * specification says) or the start of the file (some writers). */
-static void check_index(struct avi_info *avi, int fd)
+ * specification says) or the start of the file (some writers). The
+ * index is read with ifd, the data with fd: on one handle the step back
+ * to the data and on to the index again walked the whole cluster chain
+ * twice more. */
+static void check_index(struct avi_info *avi, int ifd, int fd)
 {
     uint8_t e[16], id[4];
 
-    if (avi->idx1_count > 0 && demux_read_at(fd, avi->idx1_pos, e, 16))
+    if (avi->idx1_count > 0 && demux_read_at(ifd, avi->idx1_pos, e, 16))
     {
         const uint32_t bases[] = { avi->movi_start - 4, 0 };
         for (unsigned i = 0; i < ARRAYLEN(bases); i++)
@@ -184,6 +202,9 @@ static int avi_open(struct movie *m, int fd)
 
     rb->memset(avih, 0, sizeof(avih));
     idx_nchecks = idx_cap = 0;
+    idx_checks = NULL;
+    tail_pos = 0;
+    nkeys = nauds = 0;
 
     demux_read_at(fd, 0, h, 12);
     /* a file still being written has a zero or short RIFF size */
@@ -204,6 +225,11 @@ static int avi_open(struct movie *m, int fd)
             avi->movi_start = pos + 12;
             avi->movi_end = size ? end : avi->riff_end;
             pos = ALIGN2(avi->movi_end);
+            if (m->ntracks)
+            {
+                tail_pos = pos;     /* the rest at the first seek */
+                break;
+            }
             continue;
         }
         else if (id == FCC('i','d','x','1') && avi->movi_start)
@@ -232,15 +258,45 @@ static int avi_open(struct movie *m, int fd)
     m->duration = frame_ms(avi, MAX(m->duration, rd32(avih + 16)));
     avi->chunk_pad = movi_pad(avi, fd);
     m->frame_us = (uint64_t)avi->frame_scale * 1000000 / avi->frame_rate;
-    check_index(avi, fd);
-    if (avi->idx1_count)
-    {
-        /* without memory for them, seeks scan from the start */
-        uint32_t n = MIN(avi->idx1_count / IDX_STEP + 1, IDX_CHECKS);
-        idx_checks = player_alloc(n * sizeof(*idx_checks));
-        idx_cap = idx_checks ? n : 0;
-    }
+    if (!tail_pos)
+        check_index(avi, fd, fd);
+    /* the checkpoints' memory at the first seek: taken here, before the
+       pictures and the sound, it moved the sound's work into the area the
+       sound's ring needs, and the ring came out 8 KB short (YP3 open3) */
     return DEMUX_OK;
+}
+
+static void alloc_checks(const struct avi_info *avi)
+{
+    if (idx_checks || !avi->idx1_count)
+        return;
+    /* without memory for them, seeks scan from the start */
+    uint32_t n = MIN(avi->idx1_count / IDX_STEP + 1, IDX_CHECKS);
+    idx_checks = player_alloc(n * sizeof(*idx_checks));
+    idx_cap = idx_checks ? n : 0;
+}
+
+/* The chunks after the first 'movi': the index, read with ifd */
+static void read_tail(struct movie *m, int ifd, int fd)
+{
+    struct avi_info *avi = &m->c.avi;
+    uint8_t h[12];
+    uint32_t pos = tail_pos;
+
+    tail_pos = 0;
+    stats_note("index read");
+    while (pos + 8 <= avi->riff_end && demux_read_at(ifd, pos, h, 12))
+    {
+        uint32_t id = rd32(h), size = rd32(h + 4);
+        uint32_t end = chunk_end(pos, size, PAD_NONE, avi->riff_end);
+        if (id == FCC('i','d','x','1'))
+        {
+            avi->idx1_pos = pos + 8;
+            avi->idx1_count = (end - pos - 8) / 16;
+        }
+        pos = chunk_end(pos, size, PAD_EVEN, avi->riff_end);
+    }
+    check_index(avi, ifd, fd);
 }
 
 static void avi_stream_init(struct movie *m, struct stream *s)
@@ -389,15 +445,39 @@ static bool avi_next(struct movie *m, struct stream *s, struct packet *p)
         }
         p->size = c->size = s->left = size;
         p->dur_ms = 0;
+        bool first_movi = c->end == m->c.avi.movi_end;
         if (s->track == m->video)
         {
             p->ms = frame_ms(&m->c.avi, c->count);
             p->key = m->tracks[m->video].u.v.codec != VC_MPEG;
+            /* an MPEG picture after a sequence header starts a GOP */
+            const uint8_t *d = p->key || size < 4 ? NULL :
+                               demux_peek(s->fd, data, 4);
+            if (first_movi && (p->key || (d && d[0] == 0 && d[1] == 0 &&
+                                          d[2] == 1 && d[3] == 0xb3)))
+            {
+                keys[nkeys % KEY_RING].pos = c->cur;
+                keys[nkeys % KEY_RING].count = c->count;
+                nkeys++;
+            }
+            if (d && rb->lseek(s->fd, data, SEEK_SET) != (off_t)data)
+            {
+                cursor_set_eof(m, s);
+                return false;
+            }
         }
         else
         {
             p->ms = audio_ms(m, s->track, c->count, c->bytes);
             p->key = true;
+            if (first_movi && c->count % AUD_EVERY == 0)
+            {
+                auds[nauds % AUD_RING].pos = c->cur;
+                auds[nauds % AUD_RING].count = c->count;
+                auds[nauds % AUD_RING].bytes = c->bytes;
+                nauds++;
+                aud_track = s->track;
+            }
         }
         c->count++;
         return true;
@@ -456,6 +536,13 @@ static void walk_audio(struct movie *m, struct stream *a, uint32_t target,
     /* the audio ends first: stays at the end */
 }
 
+/* The handle the index is read with: one no stream reads, so that the
+ * video's stays where its data is */
+static int index_fd(const struct movie *m, const struct stream *v)
+{
+    return m->index_fd >= 0 ? m->index_fd : v->fd;
+}
+
 /* Scan idx1 for the last keyframe at or before frame (any frame, for
  * intra-only video) and the audio chunk holding the target, starting
  * at the last checkpoint before both */
@@ -494,7 +581,7 @@ static bool seek_index(struct movie *m, struct stream *v, struct stream *a,
     while (e < avi->idx1_count && !(vfound && afound))
     {
         uint32_t n = MIN(per_read, avi->idx1_count - e);
-        if (!demux_read_at(v->fd, avi->idx1_pos + e * 16, tmp, n * 16))
+        if (!demux_read_at(index_fd(m, v), avi->idx1_pos + e * 16, tmp, n * 16))
             break;
         for (const uint8_t *p = tmp; n > 0 && !(vfound && afound); n--, e++, p += 16)
         {
@@ -540,6 +627,80 @@ static bool seek_index(struct movie *m, struct stream *v, struct stream *a,
     return true;
 }
 
+static bool chunk_of(const struct movie *m, const struct stream *s,
+                     uint32_t pos)
+{
+    uint8_t id[4];
+    return pos >= m->c.avi.movi_start && pos + 8 <= m->c.avi.movi_end &&
+           demux_read_at(s->fd, pos, id, 4) && (rd32(id) & 0xffff) == s->c.avi.id;
+}
+
+/* A resume from where the streams were, saved with the point: no index
+ * read, which at a long film's end took seconds (YP3, 2026-12-22) */
+static bool hint_seek(struct movie *m, struct stream *v, struct stream *a,
+                      uint32_t ms, uint32_t *at)
+{
+    const uint32_t *w = m->hint.w;
+    uint32_t key_ms = frame_ms(&m->c.avi, w[1]);
+
+    m->hint.set = false;
+    /* past a few seconds from its keyframe, the pictures between would be
+       decoded to skip them (a file with one sequence header): the index */
+    if (w[5] != m->file_size || key_ms > ms || ms - key_ms > 5000 ||
+        !chunk_of(m, v, w[0]) ||
+        (a && !chunk_of(m, a, w[2])))
+        return false;
+    cursor_set(m, v, w[0], w[1], 0);
+    if (a)
+    {
+        bool by_chunk = false;
+        uint32_t target = audio_pos(m, a->track, key_ms, &by_chunk);
+        cursor_set(m, a, w[2], w[3], w[4]);
+        if (by_chunk ? target < w[3] : target < w[4])
+            return false;   /* (the cursors are put again by the caller) */
+        walk_audio(m, a, target, by_chunk);
+    }
+    *at = key_ms;
+    stats_note("seek by resume hint");
+    return true;
+}
+
+/* The last keyframe read at or before ms, and the audio chunk read last
+ * before its time */
+static bool avi_hint(const struct movie *m, uint32_t ms, struct resume_hint *h)
+{
+    int k = -1, au = -1;
+    uint32_t key_ms = 0;
+
+    for (uint32_t i = 0; i < MIN(nkeys, KEY_RING); i++)
+    {
+        uint32_t t = frame_ms(&m->c.avi, keys[i].count);
+        if (t <= ms && (k < 0 || t > key_ms))
+        {
+            k = i;
+            key_ms = t;
+        }
+    }
+    if (k < 0)
+        return false;
+    for (uint32_t i = 0; i < MIN(nauds, AUD_RING); i++)
+    {
+        uint32_t t = audio_ms(m, aud_track, auds[i].count, auds[i].bytes);
+        if (t <= key_ms && (au < 0 || auds[i].count > auds[au].count))
+            au = i;
+    }
+    if (au < 0 && nauds)
+        return false;
+    h->ms = ms;
+    h->w[0] = keys[k].pos;
+    h->w[1] = keys[k].count;
+    h->w[2] = au >= 0 ? auds[au].pos : 0;
+    h->w[3] = au >= 0 ? auds[au].count : 0;
+    h->w[4] = au >= 0 ? auds[au].bytes : 0;
+    h->w[5] = m->file_size;
+    return true;
+}
+
 static bool avi_seek(struct movie *m, struct stream *v, struct stream *a,
                      struct stream *t, uint32_t ms, uint32_t *at)
 {
@@ -547,14 +708,40 @@ static bool avi_seek(struct movie *m, struct stream *v, struct stream *a,
     uint32_t frame = (uint64_t)ms * avi->frame_rate /
                      ((uint64_t)avi->frame_scale * 1000);
     bool by_chunk = false;
-    uint8_t tmp[512];
+    /* the index in 8 KB reads, in the video's packet buffer (a seek empties
+       it): in 512 B ones, a seek to the middle of a 2-hour film made 6,000
+       card reads (FAT test), and an 8 KB array of its own left the sound
+       16 KB less, which ran dry (YP3 open2, 2026-12-23) */
+    uint8_t small[512];
+    size_t scratch_size;
+    uint8_t *tmp = player_scratch(&scratch_size);
+    if (!tmp || scratch_size < sizeof(small))
+    {
+        tmp = small;
+        scratch_size = sizeof(small);
+    }
+    scratch_size = MIN(scratch_size, 8192) & ~15u;
     (void)t;
 
+    if (ms == 0 && v)
+    {
+        /* the start: no index needed */
+        avi_stream_init(m, v);
+        if (a)
+            avi_stream_init(m, a);
+        *at = 0;
+        return true;
+    }
+    if (v && m->hint.set && m->hint.ms == ms && hint_seek(m, v, a, ms, at))
+        return true;
+    if (tail_pos && v)
+        read_tail(m, index_fd(m, v), v->fd);
+    alloc_checks(avi);
     if (avi->idx1_count)
     {
         uint32_t vframe, voff, aoff = 0, acount = 0, abytes = 0;
         uint32_t atarget = a ? audio_pos(m, a->track, ms, &by_chunk) : 0;
-        if (seek_index(m, v, a, frame, atarget, by_chunk, tmp, sizeof(tmp),
+        if (seek_index(m, v, a, frame, atarget, by_chunk, tmp, scratch_size,
                        &vframe, &voff, &aoff, &acount, &abytes))
         {
             cursor_set(m, v, avi->idx1_base + voff, vframe, 0);
@@ -564,7 +751,7 @@ static bool avi_seek(struct movie *m, struct stream *v, struct stream *a,
                 /* a keyframe before: the audio from there */
                 atarget = audio_pos(m, a->track, *at, &by_chunk);
                 seek_index(m, v, a, vframe, atarget, by_chunk, tmp,
-                           sizeof(tmp), &vframe, &voff, &aoff, &acount,
+                           scratch_size, &vframe, &voff, &aoff, &acount,
                            &abytes);
             }
             if (a && aoff)
@@ -596,4 +783,5 @@ const struct demux_ops avi_ops = {
     .next = avi_next,
     .seek = avi_seek,
     .tell = avi_tell,
+    .hint = avi_hint,
 };

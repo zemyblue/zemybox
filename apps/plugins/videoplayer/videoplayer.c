@@ -1047,6 +1047,12 @@ static bool set_audio_track(int track)
     return restart_at(p.pos);
 }
 
+void *player_scratch(size_t *size)
+{
+    *size = vbuf ? vbuf_size : 0;
+    return vbuf;
+}
+
 /* The video's memory: its packets, the decoder, the sound */
 static bool setup_memory(void)
 {
@@ -1372,33 +1378,52 @@ static enum result play(uint32_t start, const char *path)
     }
 }
 
-/* ---- resume points: "MS PATH" lines, the latest first ---- */
+/* ---- resume points: "MS PATH" lines, the latest first; MS may go on
+ * with ":W,W,..." (no spaces), where the streams were (struct
+ * resume_hint): older lines without it still read ---- */
 
-static uint32_t resume_get(const char *path)
+#define RESUME_LINE (MAX_PATH + 16 + HINT_WORDS * 11)
+
+static uint32_t resume_get(const char *path, struct resume_hint *h)
 {
-    char line[MAX_PATH + 16];
+    char line[RESUME_LINE];
     uint32_t ms = 0;
     int fd = rb->open(RESUME_FILE, O_RDONLY);
 
+    h->set = false;
     if (fd < 0)
         return 0;
     while (rb->read_line(fd, line, sizeof(line)) > 0)
     {
         char *name = rb->strchr(line, ' ');
-        if (name && !rb->strcmp(name + 1, path))
+        if (!name || rb->strcmp(name + 1, path))
+            continue;
+        ms = rb->atoi(line);
+        const char *c = rb->strchr(line, ':');
+        if (c && c < name)
         {
-            ms = rb->atoi(line);
-            break;
+            int n = 0;
+            while (n < HINT_WORDS && *c == (n ? ',' : ':'))
+            {
+                uint32_t v = 0;
+                for (c++; *c >= '0' && *c <= '9'; c++)
+                    v = v * 10 + (*c - '0');
+                h->w[n++] = v;
+            }
+            h->set = n == HINT_WORDS && c == name;
+            h->ms = ms;
         }
+        break;
     }
     rb->close(fd);
     return ms;
 }
 
 /* Put path's point (ms, 0 for none) first; buf holds the others meanwhile */
-static void resume_set(const char *path, uint32_t ms, char *buf, size_t size)
+static void resume_set(const char *path, uint32_t ms,
+                       const struct resume_hint *h, char *buf, size_t size)
 {
-    char line[MAX_PATH + 16];
+    char line[RESUME_LINE];
     size_t used = 0;
     int n = 0;
     int fd = rb->open(RESUME_FILE, O_RDONLY);
@@ -1422,7 +1447,12 @@ static void resume_set(const char *path, uint32_t ms, char *buf, size_t size)
     fd = rb->open(RESUME_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0)
         return;
-    if (ms)
+    if (ms && h->set)
+        rb->fdprintf(fd, "%lu:%lu,%lu,%lu,%lu,%lu,%lu %s\n", (unsigned long)ms,
+                     (unsigned long)h->w[0], (unsigned long)h->w[1],
+                     (unsigned long)h->w[2], (unsigned long)h->w[3],
+                     (unsigned long)h->w[4], (unsigned long)h->w[5], path);
+    else if (ms)
         rb->fdprintf(fd, "%lu %s\n", (unsigned long)ms, path);
     for (size_t i = 0; i < used; i += rb->strlen(buf + i) + 1)
         rb->fdprintf(fd, "%s\n", buf + i);
@@ -1561,6 +1591,11 @@ static enum result play_file(const char *path)
     /* (over 100 "fps" is a time base, not a rate: see restart_at()) */
     p.frame_ms = movie.frame_us >= 10000 ? (movie.frame_us + 500) / 1000 : 40;
     demux_stream_init(&movie, &vs, fd_v, movie.video);
+    /* fd_t reads text tracks only: without any, it reads the index */
+    movie.index_fd = fd_t;
+    for (int i = 0; i < movie.ntracks; i++)
+        if (movie.tracks[i].type == TRACK_TEXT)
+            movie.index_fd = -1;
     subs_init(&movie, &vs, path, fd_t);
     if (captions)
         subs_select(subs_default(), 0);
@@ -1589,7 +1624,7 @@ static enum result play_file(const char *path)
             *dot = '\0';
     }
 
-    uint32_t saved = resume_get(path);
+    uint32_t saved = resume_get(path, &movie.hint);
     backlight_ignore_timeout();
     boost(true);
 
@@ -1611,8 +1646,11 @@ static enum result play_file(const char *path)
     if (p.stop_ms < RESUME_MIN_MS ||
         (movie.duration && p.stop_ms + RESUME_MIN_MS > movie.duration))
         p.stop_ms = 0;
+    struct resume_hint hint = { .set = false };
+    if (p.stop_ms && movie.ops->hint)
+        hint.set = movie.ops->hint(&movie, p.stop_ms, &hint);
     if (p.stop_ms || saved)
-        resume_set(path, p.stop_ms, (char *)vbuf, vbuf_size);
+        resume_set(path, p.stop_ms, &hint, (char *)vbuf, vbuf_size);
 out:
     if (fd_t >= 0)
         rb->close(fd_t);
