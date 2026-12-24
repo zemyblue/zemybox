@@ -40,6 +40,38 @@ ffmpeg -i IN.mp4 -vf "scale=160:128:force_original_aspect_ratio=decrease,pad=160
 
 1분에 4MB 정도입니다. 영상은 카드의 `/Videos` 폴더에 넣습니다.
 
+## 앨범 아트
+
+커버는 **114×114 이하의 BMP 그림**만 보입니다. JPEG·PNG를 풀 메모리가 없어서
+대부분의 MP3 안에 든 JPEG·PNG 커버는 건너뛰고, 더 큰 BMP도 줄이지 않습니다.
+아래 둘 중 하나로 넣습니다.
+
+- 곡 옆(또는 한 단계 위 폴더)에 `cover.bmp`, `<앨범 이름>.bmp`,
+  `<곡 파일 이름>.bmp`로 두기
+- MP3의 ID3 태그에 BMP 그림(APIC, `image/bmp`)으로 넣기
+
+가장 쉬운 방법: 컴퓨터에서 **https://zemyblue.github.io/zemybox/** 를 열고
+카드의 음악 폴더를 고르면, 페이지가 곡 옆에 BMP를 만들어 줍니다(폴더의 곡들이
+같은 그림이면 `cover.bmp` 하나, 다르면 `<곡 이름>.bmp`). 모두 브라우저 안에서
+처리해서 파일이 컴퓨터 밖으로 나가지 않고, 음악 파일은 바꾸지 않습니다.
+크롬·엣지는 카드에 바로 쓰고, 다른 브라우저는 ZIP으로 받아 카드에 풉니다.
+페이지는 `tools/yp3/cover-web/index.html`이고, 내려받아 열어도 됩니다.
+
+Python이 있으면 `tools/yp3/cover_bmp.py`로 폴더째 바꿀 수도 있습니다(Python 3,
+`pip install mutagen`, ffmpeg 필요). MP3마다 이미 들어 있는 커버로 BMP 그림을
+태그에 더하고(원래 커버는 휴대폰·PC용으로 그대로 둠), 그 밖의 음악 폴더에는
+`cover.bmp`를 만듭니다. 먼저 `--dry-run`으로 무엇이 바뀌는지 볼 수 있습니다.
+
+```
+python3 tools/yp3/cover_bmp.py /Volumes/CARD/Music
+```
+
+그림 하나를 직접 만들려면 ffmpeg로(정사각형으로 자르고 24비트 BMP로):
+
+```
+ffmpeg -i cover.jpg -vf "crop='min(iw,ih)':'min(iw,ih)',scale=114:114" -pix_fmt bgr24 cover.bmp
+```
+
 ## 빌드와 설치
 
 - 패키지: `tools/yp3/release.sh`
