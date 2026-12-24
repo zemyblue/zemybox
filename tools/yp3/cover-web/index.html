@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zemybox 앨범 커버 만들기</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #fff; --ink: #1d1d1f; --muted: #6b6b70;
+    --line: #e2e2de; --accent: #2f6fdf; --accent-ink: #fff; --warn: #a15c00;
+    --warn-bg: #fff6e5; --ok: #1d7a3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161618; --card: #1f1f22; --ink: #ececef; --muted: #9a9aa2;
+      --line: #313136; --accent: #5b8ff0; --accent-ink: #fff; --warn: #f0b15c;
+      --warn-bg: #2b2418; --ok: #5ccf7d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
+      "Malgun Gothic", "Noto Sans KR", "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h1 small { font-size: 15px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  p { margin: 0 0 10px; }
+  .lead { color: var(--muted); margin-bottom: 24px; }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 22px; margin-bottom: 16px;
+  }
+  ul.facts { margin: 0; padding-left: 18px; }
+  ul.facts li { margin: 2px 0; }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 8px;
+    padding: 10px 18px; cursor: pointer; background: var(--accent); color: var(--accent-ink);
+  }
+  button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .note {
+    background: var(--warn-bg); color: var(--ink); border-left: 3px solid var(--warn);
+    padding: 10px 12px; border-radius: 6px; font-size: 14px; margin-top: 12px;
+  }
+  progress { width: 100%; height: 10px; margin: 10px 0 4px; accent-color: var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 6px 0 14px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .stat b { display: block; font-size: 22px; line-height: 1.2; }
+  .stat span { font-size: 13px; color: var(--muted); }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 12px; margin: 4px 0 14px; }
+  .thumb { width: 114px; font-size: 12px; color: var(--muted); }
+  .thumb canvas { display: block; width: 114px; height: 114px; border-radius: 4px; background: #000; image-rendering: pixelated; }
+  .thumb div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.name { word-break: break-all; }
+  .list { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .done { color: var(--ok); font-weight: 600; }
+  a.dl { display: inline-block; margin-top: 8px; font-weight: 600; color: var(--accent); }
+  [hidden] { display: none !important; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 28px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>zemybox 앨범 커버 만들기 <small>Album art for zemybox</small></h1>
+  <p class="lead">곡에 든 커버 그림(JPEG, PNG)을 플레이어가 읽는 114×114 BMP로 바꿔 카드에 넣습니다.
+    zemybox에는 JPEG 해독기가 없어서 BMP 커버만 보입니다.</p>
+
+  <section class="card">
+    <ul class="facts">
+      <li>파일은 컴퓨터 밖으로 나가지 않습니다. 모든 처리가 이 브라우저 안에서 일어납니다.</li>
+      <li>음악 파일 자체는 바꾸지 않습니다. 곡 옆에 <code>cover.bmp</code>나 <code>곡 이름.bmp</code>를 새로 만들 뿐이고, 있는 파일은 덮어쓰지 않습니다.</li>
+      <li>기본 테마(CoverFull128)의 커버 칸에 보입니다.</li>
+      <li>폴더 안 곡들의 그림이 모두 같으면 <code>cover.bmp</code> 하나, 서로 다르면 곡마다 하나씩 만듭니다.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="pick-card">
+    <h2>1. 음악 폴더 고르기</h2>
+    <p id="mode-write" hidden>카드의 음악 폴더(또는 카드 전체)를 고르세요. 만든 BMP를 그 자리에 바로 씁니다. 브라우저가 쓰기 권한을 물으면 허용해 주세요.</p>
+    <p id="mode-zip" hidden>음악 폴더를 고르세요(카드의 폴더도 됩니다). 이 브라우저는 폴더에 직접 쓸 수 없어서, 만든 BMP를 폴더 구조 그대로 담은 ZIP으로 내려받게 합니다.
+      크롬이나 엣지에서는 카드에 바로 씁니다.</p>
+    <div class="row">
+      <button id="pick">폴더 고르기</button>
+      <input id="dir-input" type="file" webkitdirectory multiple hidden>
+      <span id="picked" class="muted small"></span>
+    </div>
+    <div id="scan-box" hidden>
+      <progress id="scan-bar" max="1" value="0"></progress>
+      <div id="scan-text" class="muted small"></div>
+    </div>
+  </section>
+
+  <section class="card" id="preview-card" hidden>
+    <h2>2. 미리 보기</h2>
+    <div class="stats" id="plan-stats"></div>
+    <div class="thumbs" id="thumbs"></div>
+    <div class="list" id="plan-list-box">
+      <table>
+        <thead><tr><th>폴더</th><th>만들 파일</th><th>그림 출처</th><th>곡 수</th></tr></thead>
+        <tbody id="plan-list"></tbody>
+      </table>
+    </div>
+    <p id="plan-empty" class="muted" hidden>새로 만들 BMP가 없습니다.</p>
+    <div class="row" style="margin-top:14px">
+      <button id="make">만들기</button>
+      <span id="make-hint" class="muted small"></span>
+    </div>
+  </section>
+
+  <section class="card" id="result-card" hidden>
+    <h2>3. 결과</h2>
+    <progress id="make-bar" max="1" value="0"></progress>
+    <div id="make-text" class="muted small"></div>
+    <div class="stats" id="result-stats"></div>
+    <div id="zip-box" hidden>
+      <a id="zip-link" class="dl" href="#">ZIP 내려받기</a>
+      <div class="note">
+        ZIP 안의 폴더는 고른 폴더 <b>안쪽</b>을 기준으로 되어 있습니다. 고른 폴더 안에 그대로 풀어 주세요.
+        맥 Finder에서 푼 폴더를 카드의 같은 이름 폴더 위로 끌어 놓을 때 <b>“대치”를 누르면 원래 음악 폴더가 통째로 바뀌어 곡이 사라집니다.</b>
+        Option 키를 누른 채 끌어서 <b>“합치기”</b>를 고르거나, 크롬·엣지에서 이 페이지를 열어 카드에 바로 쓰는 편이 안전합니다.
+      </div>
+    </div>
+    <div id="fail-box" hidden>
+      <p class="small" style="margin-top:10px">만들지 못한 것:</p>
+      <ul id="fail-list" class="small muted"></ul>
+    </div>
+  </section>
+
+  <footer>
+    플레이어는 곡마다 태그 속 BMP → <code>곡 이름.bmp</code> → <code>cover.bmp</code> → 위 폴더의 <code>cover.bmp</code> 순서로 커버를 찾습니다.
+    그림은 114×114 이하여야 하고 크기를 바꾸지 않으므로 정확히 114×114로 만듭니다.
+    <a href="https://github.com/zemyblue/zemybox">zemybox</a>
+  </footer>
+</main>
+
+<script>
+'use strict';
+/* ---------- Pure part: tag parsing, folder plan, BMP, ZIP (also runs in node) ---------- */
+
+const COVER_SIZE = 114;
+const MUSIC_EXTS = ['mp3', 'mp2', 'flac', 'm4a', 'mp4', 'ogg', 'opus', 'wma', 'ape',
+  'wv', 'wav', 'aiff', 'aif'];
+const FOLDER_IMAGE_NAMES = ['cover', 'folder', 'front'];
+const FOLDER_IMAGE_EXTS = ['jpg', 'jpeg', 'png'];
+const COVER_BMP = 'cover.bmp';
+const BMP_EXT = '.bmp';
+
+const PIC_KIND = Object.freeze({ JPEG: 'jpeg', PNG: 'png', GIF: 'gif', WEBP: 'webp', BMP: 'bmp', OTHER: 'other' });
+const DECODABLE_KINDS = [PIC_KIND.JPEG, PIC_KIND.PNG, PIC_KIND.GIF, PIC_KIND.WEBP];
+const PIC_MIME = Object.freeze({
+  [PIC_KIND.JPEG]: 'image/jpeg', [PIC_KIND.PNG]: 'image/png', [PIC_KIND.GIF]: 'image/gif',
+  [PIC_KIND.WEBP]: 'image/webp', [PIC_KIND.BMP]: 'image/bmp', [PIC_KIND.OTHER]: 'application/octet-stream',
+});
+const JOB_KIND = Object.freeze({ FOLDER: 'folder', TRACK: 'track' });
+const SOURCE_KIND = Object.freeze({ TRACK: 'track', IMAGE: 'image' });
+const SKIP = Object.freeze({
+  TAG_BMP: 'tagBmp',          // BMP already inside the tag
+  TRACK_BMP: 'trackBmp',      // <track>.bmp already there
+  COVER_EXISTS: 'coverExists', // cover.bmp already there
+  DUP_NAME: 'dupName',        // two tracks would make the same <name>.bmp
+});
+
+const norm = (s) => s.normalize('NFC').toLowerCase();
+const extOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i + 1).toLowerCase() : ''; };
+const stemOf = (name) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; };
+const isMusic = (name) => MUSIC_EXTS.includes(extOf(name));
+const isHidden = (name) => name.startsWith('.');   // .rockbox, ._AppleDouble, .DS_Store
+
+async function readBytes(blob, start, end) {
+  return new Uint8Array(await blob.slice(start, end).arrayBuffer());
+}
+
+function picKind(d) {
+  if (d.length >= 3 && d[0] === 0xFF && d[1] === 0xD8 && d[2] === 0xFF) return PIC_KIND.JPEG;
+  if (d.length >= 4 && d[0] === 0x89 && d[1] === 0x50 && d[2] === 0x4E && d[3] === 0x47) return PIC_KIND.PNG;
+  if (d.length >= 2 && d[0] === 0x42 && d[1] === 0x4D) return PIC_KIND.BMP;
+  if (d.length >= 4 && d[0] === 0x47 && d[1] === 0x49 && d[2] === 0x46 && d[3] === 0x38) return PIC_KIND.GIF;
+  if (d.length >= 12 && ascii(d, 0, 4) === 'RIFF' && ascii(d, 8, 12) === 'WEBP') return PIC_KIND.WEBP;
+  return PIC_KIND.OTHER;
+}
+
+function ascii(d, a, b) { let s = ''; for (let i = a; i < b; i++) s += String.fromCharCode(d[i]); return s; }
+const be32 = (d, o) => ((d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]) >>> 0;
+const be24 = (d, o) => (d[o] << 16) | (d[o + 1] << 8) | d[o + 2];
+const syncsafe = (d, o) => (d[o] << 21) | (d[o + 1] << 14) | (d[o + 2] << 7) | d[o + 3];
+
+function unsync(d) {   // FF 00 -> FF
+  const out = new Uint8Array(d.length);
+  let n = 0;
+  for (let i = 0; i < d.length; i++) {
+    out[n++] = d[i];
+    if (d[i] === 0xFF && d[i + 1] === 0x00) i++;
+  }
+  return out.subarray(0, n);
+}
+
+/* end of a text string from `o` in ID3 encoding `enc`; returns index just after the terminator */
+function skipId3Text(d, o, enc) {
+  if (enc === 1 || enc === 2) {
+    for (let i = o; i + 1 < d.length; i += 2) if (d[i] === 0 && d[i + 1] === 0) return i + 2;
+    return d.length;
+  }
+  for (let i = o; i < d.length; i++) if (d[i] === 0) return i + 1;
+  return d.length;
+}
+
+function id3TagSize(h) {   // h: first 10 bytes; total bytes of the tag (with footer) or 0
+  if (h.length < 10 || ascii(h, 0, 3) !== 'ID3') return 0;
+  return 10 + syncsafe(h, 6) + ((h[3] === 4 && (h[5] & 0x10)) ? 10 : 0);
+}
+
+/* All pictures of an ID3v2 tag at the start of `blob`: [{kind, data}] */
+async function id3Pictures(blob) {
+  const h = await readBytes(blob, 0, 10);
+  if (!id3TagSize(h)) return [];
+  const ver = h[3], flags = h[5], size = syncsafe(h, 6);
+  if (ver < 2 || ver > 4) return [];
+  let d = await readBytes(blob, 10, 10 + size);
+  const tagUnsync = (flags & 0x80) !== 0;
+  if (tagUnsync && ver < 4) d = unsync(d);       // v2.2/2.3: whole tag; v2.4: per frame
+  let p = 0;
+  if (ver >= 3 && (flags & 0x40)) {               // extended header
+    p = ver === 3 ? 4 + be32(d, 0) : syncsafe(d, 0);
+  }
+  const pics = [];
+  const headLen = ver === 2 ? 6 : 10;
+  while (p + headLen <= d.length) {
+    if (d[p] === 0) break;                         // padding
+    let id, fsize, fflags = 0;
+    if (ver === 2) {
+      id = ascii(d, p, p + 3); fsize = be24(d, p + 3);
+    } else {
+      id = ascii(d, p, p + 4);
+      const sizeBytesSyncsafe = !((d[p + 4] | d[p + 5] | d[p + 6] | d[p + 7]) & 0x80);
+      fsize = (ver === 4 && sizeBytesSyncsafe) ? syncsafe(d, p + 4) : be32(d, p + 4);
+      fflags = (d[p + 8] << 8) | d[p + 9];
+    }
+    if (!/^[A-Z0-9]+$/.test(id)) break;
+    const start = p + headLen, end = start + fsize;
+    if (end > d.length) break;
+    p = end;
+    if (id !== 'APIC' && id !== 'PIC') continue;
+    let f = d.subarray(start, end);
+    if (ver === 3) {
+      if (fflags & 0x00C0) continue;               // compressed / encrypted
+      if (fflags & 0x0020) f = f.subarray(1);       // group id
+    } else if (ver === 4) {
+      if (fflags & 0x000C) continue;               // compressed / encrypted
+      let skip = 0;
+      if (fflags & 0x0040) skip += 1;               // group id
+      if (fflags & 0x0001) skip += 4;               // data length indicator
+      f = f.subarray(skip);
+      if ((fflags & 0x0002) || tagUnsync) f = unsync(f);
+    }
+    if (f.length < 4) continue;
+    const enc = f[0];
+    let q;
+    if (ver === 2) {
+      q = 1 + 3;                                    // 3-letter format (JPG, PNG, BMP)
+    } else {
+      q = 1;
+      while (q < f.length && f[q] !== 0) q++;       // MIME, Latin-1
+      q++;
+    }
+    q++;                                            // picture type
+    q = skipId3Text(f, q, enc);                     // description
+    const data = f.subarray(q);
+    if (data.length) pics.push({ kind: picKind(data), data });
+  }
+  return pics;
+}
+
+/* FLAC PICTURE blocks (type 6); a leading ID3 tag is skipped */
+async function flacPictures(blob) {
+  let off = id3TagSize(await readBytes(blob, 0, 10));
+  if (ascii(await readBytes(blob, off, off + 4), 0, 4) !== 'fLaC') return [];
+  off += 4;
+  const pics = [];
+  for (let n = 0; n < 1000 && off + 4 <= blob.size; n++) {
+    const bh = await readBytes(blob, off, off + 4);
+    const last = (bh[0] & 0x80) !== 0, type = bh[0] & 0x7F, len = be24(bh, 1);
+    if (type === 6) {
+      const b = await readBytes(blob, off + 4, off + 4 + len);
+      let q = 4;
+      q += 4 + be32(b, q);                          // MIME
+      q += 4 + be32(b, q);                          // description
+      q += 16;                                      // width, height, depth, colours
+      const dlen = be32(b, q); q += 4;
+      const data = b.subarray(q, q + dlen);
+      if (data.length) pics.push({ kind: picKind(data), data });
+    }
+    off += 4 + len;
+    if (last) break;
+  }
+  return pics;
+}
+
+/* MP4/M4A covr atoms: moov/udta/meta/ilst/covr/data */
+async function mp4Pictures(blob) {
+  let off = 0, moov = null;
+  while (off + 8 <= blob.size) {                   // top-level atoms: read headers only
+    const h = await readBytes(blob, off, off + 16);
+    let size = be32(h, 0), head = 8;
+    const type = ascii(h, 4, 8);
+    if (size === 1) { size = be32(h, 8) * 4294967296 + be32(h, 12); head = 16; }
+    else if (size === 0) size = blob.size - off;
+    if (size < head) return [];
+    if (type === 'moov') { moov = await readBytes(blob, off + head, off + size); break; }
+    off += size;
+  }
+  if (!moov) return [];
+  const child = (d, name) => {
+    for (let p = 0; p + 8 <= d.length;) {
+      let size = be32(d, p);
+      if (size === 0) size = d.length - p;
+      if (size < 8 || p + size > d.length) return null;
+      if (ascii(d, p + 4, p + 8) === name) return d.subarray(p + 8, p + size);
+      p += size;
+    }
+    return null;
+  };
+  const udta = child(moov, 'udta');
+  let meta = udta && child(udta, 'meta');
+  if (!meta) return [];
+  if (ascii(meta, 4, 8) !== 'hdlr' || be32(meta, 0) < 8) meta = meta.subarray(4);   // full box version/flags
+  const ilst = child(meta, 'ilst');
+  const covr = ilst && child(ilst, 'covr');
+  if (!covr) return [];
+  const pics = [];
+  for (let p = 0; p + 16 <= covr.length;) {
+    const size = be32(covr, p);
+    if (size < 16 || p + size > covr.length) break;
+    if (ascii(covr, p + 4, p + 8) === 'data') {
+      const data = covr.subarray(p + 16, p + size);  // 8: type + locale
+      if (data.length) pics.push({ kind: picKind(data), data });
+    }
+    p += size;
+  }
+  return pics;
+}
+
+/* Pictures inside a music file: [{kind, data}] (empty when none or unreadable) */
+async function extractPictures(blob, ext) {
+  try {
+    if (ext === 'flac') return await flacPictures(blob);
+    if (ext === 'm4a' || ext === 'mp4') return await mp4Pictures(blob);
+    return await id3Pictures(blob);   // mp3, mp2, and ID3 at the start of any other file
+  } catch (e) {
+    return [];
+  }
+}
+
+const usablePicture = (pics) => pics.find((p) => DECODABLE_KINDS.includes(p.kind)) || null;
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(d) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < d.length; i++) c = CRC_TABLE[(c ^ d[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+const pictureKey = (d) => d.length + ':' + crc32(d);
+
+function findFolderImage(folder) {
+  for (const base of FOLDER_IMAGE_NAMES) {
+    for (const ext of FOLDER_IMAGE_EXTS) {
+      const hit = folder.images.find((e) => norm(e.name) === base + '.' + ext);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/*
+ * folder: {key, parts: [dir names below the picked folder], names: [every file name there],
+ *          tracks: [{name, getBlob}], images: [{name, getBlob}]}
+ * returns {jobs, skip: {SKIP.*: n}, missing, notes}
+ * job: {folderKey, parts, name, kind: JOB_KIND, source: {kind: SOURCE_KIND, entry}, label, tracks}
+ */
+async function planFolder(folder) {
+  const res = { jobs: [], skip: {}, missing: 0, notes: [] };
+  for (const k of Object.values(SKIP)) res.skip[k] = 0;
+  const names = new Set(folder.names.map(norm));
+  const needy = [];
+  for (const t of folder.tracks) {
+    const pics = await extractPictures(await t.getBlob(), extOf(t.name));
+    if (pics.some((p) => p.kind === PIC_KIND.BMP)) { res.skip[SKIP.TAG_BMP]++; continue; }
+    if (names.has(norm(stemOf(t.name) + BMP_EXT))) { res.skip[SKIP.TRACK_BMP]++; continue; }
+    const pic = usablePicture(pics);
+    needy.push({ track: t, key: pic ? pictureKey(pic.data) : null });
+  }
+  if (!needy.length) return res;
+
+  let image = null, imageKey = null;
+  if (needy.some((n) => !n.key)) {
+    image = findFolderImage(folder);
+    if (image) imageKey = pictureKey(await readBytes(await image.getBlob(), 0));
+  }
+  const coverExists = names.has(COVER_BMP);
+  const job = (name, kind, source, label, tracks) => ({
+    folderKey: folder.key, parts: folder.parts, name, kind, source, label, tracks,
+  });
+  const imageSource = image && { kind: SOURCE_KIND.IMAGE, entry: image };
+  const effKeys = new Set(needy.map((n) => n.key || imageKey).filter(Boolean));
+
+  if (effKeys.size === 0) { res.missing += needy.length; return res; }
+  if (effKeys.size === 1) {
+    if (coverExists) { res.skip[SKIP.COVER_EXISTS] += needy.length; return res; }
+    const own = needy.find((n) => n.key);
+    const source = own ? { kind: SOURCE_KIND.TRACK, entry: own.track } : imageSource;
+    res.jobs.push(job(COVER_BMP, JOB_KIND.FOLDER, source, source.entry.name, needy.length));
+    const bare = needy.filter((n) => !n.key).length;
+    if (bare && !image) res.notes.push(bare);   // tracks without a picture that will show this cover too
+    return res;
+  }
+
+  const used = new Set(names);
+  const bare = needy.filter((n) => !n.key);
+  if (bare.length) {
+    if (coverExists) res.skip[SKIP.COVER_EXISTS] += bare.length;
+    else if (image) {
+      res.jobs.push(job(COVER_BMP, JOB_KIND.FOLDER, imageSource, image.name, bare.length));
+      used.add(COVER_BMP);
+    } else res.missing += bare.length;
+  }
+  for (const n of needy) {
+    if (!n.key) continue;
+    const name = stemOf(n.track.name) + BMP_EXT;
+    if (used.has(norm(name))) { res.skip[SKIP.DUP_NAME]++; continue; }
+    used.add(norm(name));
+    res.jobs.push(job(name, JOB_KIND.TRACK, { kind: SOURCE_KIND.TRACK, entry: n.track }, n.track.name, 1));
+  }
+  return res;
+}
+
+/* The picture a job is made from, as a Blob with its MIME type */
+async function jobPicture(job) {
+  const blob = await job.source.entry.getBlob();
+  if (job.source.kind === SOURCE_KIND.IMAGE) return blob;
+  const pic = usablePicture(await extractPictures(blob, extOf(job.source.entry.name)));
+  if (!pic) throw new Error('그림을 다시 읽지 못했습니다');
+  return new Blob([pic.data], { type: PIC_MIME[pic.kind] });
+}
+
+/* RGBA pixels (top-down, w*h*4) -> 24-bit bottom-up BMP */
+function encodeBmp(rgba, w, h) {
+  const rowSize = (w * 3 + 3) & ~3;
+  const imageSize = rowSize * h, fileSize = 54 + imageSize;
+  const out = new Uint8Array(fileSize);
+  const v = new DataView(out.buffer);
+  out[0] = 0x42; out[1] = 0x4D;
+  v.setUint32(2, fileSize, true);
+  v.setUint32(10, 54, true);
+  v.setUint32(14, 40, true);
+  v.setInt32(18, w, true);
+  v.setInt32(22, h, true);
+  v.setUint16(26, 1, true);
+  v.setUint16(28, 24, true);
+  v.setUint32(30, 0, true);
+  v.setUint32(34, imageSize, true);
+  v.setInt32(38, 2835, true);
+  v.setInt32(42, 2835, true);
+  for (let y = 0; y < h; y++) {
+    let o = 54 + (h - 1 - y) * rowSize;
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      out[o++] = rgba[i + 2]; out[o++] = rgba[i + 1]; out[o++] = rgba[i];
+    }
+  }
+  return out;
+}
+
+/* Stored (no compression) ZIP of [{path, data}], UTF-8 names */
+function makeZip(files, date = new Date()) {
+  const enc = new TextEncoder();
+  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const dosDate = ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.path);
+    const crc = crc32(f.data);
+    const lh = new Uint8Array(30 + name.length), lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034B50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true); lv.setUint16(10, dosTime, true); lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true); lv.setUint32(18, f.data.length, true); lv.setUint32(22, f.data.length, true);
+    lv.setUint16(26, name.length, true); lv.setUint16(28, 0, true);
+    lh.set(name, 30);
+    const ch = new Uint8Array(46 + name.length), cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014B50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true); cv.setUint32(16, crc, true);
+    cv.setUint32(20, f.data.length, true); cv.setUint32(24, f.data.length, true);
+    cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true);
+    ch.set(name, 46);
+    parts.push(lh, f.data);
+    central.push(ch);
+    offset += lh.length + f.data.length;
+  }
+  const cdSize = central.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array(22), ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054B50, true);
+  ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+  return [...parts, ...central, end];   // pieces for new Blob(...)
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    COVER_SIZE, PIC_KIND, JOB_KIND, SOURCE_KIND, SKIP, picKind, unsync,
+    id3Pictures, flacPictures, mp4Pictures, extractPictures, usablePicture,
+    crc32, pictureKey, planFolder, jobPicture, encodeBmp, makeZip, isMusic, isHidden,
+  };
+}
+
+/* ---------- Browser part ---------- */
+
+if (typeof document !== 'undefined') (() => {
+  const $ = (id) => document.getElementById(id);
+  const CAN_WRITE = typeof window.showDirectoryPicker === 'function';
+  const THUMB_COUNT = 8;
+  const MODE = Object.freeze({ WRITE: 'write', ZIP: 'zip' });
+  const state = { folders: [], jobs: [], skip: {}, missing: 0, notes: 0, mode: null, busy: false };
+
+  $(CAN_WRITE ? 'mode-write' : 'mode-zip').hidden = false;
+
+  /* picture Blob -> 114x114 RGBA, centre square, stepped down for quality */
+  async function toPixels(blob) {
+    let img;
+    try { img = await createImageBitmap(blob); } catch (e) { img = await loadImage(blob); }
+    const iw = img.width, ih = img.height;
+    if (!iw || !ih) throw new Error('그림 크기를 알 수 없습니다');
+    const side = Math.min(iw, ih);
+    let src = img, sx = (iw - side) / 2, sy = (ih - side) / 2, s = side;
+    while (s > COVER_SIZE * 2) {            // halve until close, then one last step
+      const n = Math.max(COVER_SIZE, Math.round(s / 2));
+      const c = document.createElement('canvas');
+      c.width = c.height = n;
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.drawImage(src, sx, sy, s, s, 0, 0, n, n);
+      src = c; sx = 0; sy = 0; s = n;
+    }
+    const c = document.createElement('canvas');
+    c.width = c.height = COVER_SIZE;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, COVER_SIZE, COVER_SIZE);  // transparent PNGs
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(src, sx, sy, s, s, 0, 0, COVER_SIZE, COVER_SIZE);
+    if (img.close) img.close();
+    return g.getImageData(0, 0, COVER_SIZE, COVER_SIZE).data;
+  }
+
+  function loadImage(blob) {
+    return new Promise((ok, fail) => {
+      const url = URL.createObjectURL(blob), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(url); ok(im); };
+      im.onerror = () => { URL.revokeObjectURL(url); fail(new Error('그림을 해독하지 못했습니다')); };
+      im.src = url;
+    });
+  }
+
+  async function makeBmp(job) {
+    if (!job.bmp) job.bmp = encodeBmp(await toPixels(await jobPicture(job)), COVER_SIZE, COVER_SIZE);
+    return job.bmp;
+  }
+
+  /* ----- collecting folders ----- */
+
+  function newFolder(parts) {
+    return { key: parts.join('/'), parts, names: [], tracks: [], images: [], handle: null };
+  }
+
+  function addFile(folder, name, getBlob) {
+    folder.names.push(name);
+    if (isMusic(name)) folder.tracks.push({ name, getBlob });
+    else if (/\.(jpe?g|png)$/i.test(name)) folder.images.push({ name, getBlob });
+  }
+
+  async function walkHandle(dir, parts, out) {
+    const folder = newFolder(parts);
+    folder.handle = dir;
+    const subdirs = [];
+    for await (const [name, h] of dir.entries()) {
+      if (isHidden(name)) continue;
+      if (h.kind === 'directory') subdirs.push([name, h]);
+      else addFile(folder, name, () => h.getFile());
+    }
+    if (folder.tracks.length) out.push(folder);
+    setScan(0, 0, '훑는 중: ' + (parts.join(' / ') || dir.name));
+    subdirs.sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [name, h] of subdirs) await walkHandle(h, parts.concat(name), out);
+  }
+
+  function foldersFromFiles(fileList) {
+    const map = new Map();
+    for (const f of fileList) {
+      const segs = (f.webkitRelativePath || f.name).split('/').slice(1);   // drop the picked folder
+      const name = segs.pop();
+      if (!name || isHidden(name) || segs.some(isHidden)) continue;
+      const key = segs.join('/');
+      if (!map.has(key)) map.set(key, newFolder(segs));
+      addFile(map.get(key), name, async () => f);
+    }
+    return [...map.values()].filter((d) => d.tracks.length)
+      .sort((a, b) => a.key.localeCompare(b.key));
+  }
+
+  /* ----- UI helpers ----- */
+
+  function setScan(done, total, text) {
+    $('scan-box').hidden = false;
+    $('scan-bar').max = total || 1;
+    $('scan-bar').value = done;
+    if (!total) $('scan-bar').removeAttribute('value');
+    $('scan-text').textContent = text;
+  }
+
+  function stat(box, n, label) {
+    const d = document.createElement('div');
+    d.className = 'stat';
+    const b = document.createElement('b'); b.textContent = n;
+    const s = document.createElement('span'); s.textContent = label;
+    d.append(b, s);
+    box.append(d);
+  }
+
+  const folderLabel = (parts) => parts.length ? parts.join(' / ') : '(고른 폴더)';
+
+  function cell(tr, text, cls) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (cls) td.className = cls;
+    tr.append(td);
+  }
+
+  function reset() {
+    Object.assign(state, { folders: [], jobs: [], skip: {}, missing: 0, notes: 0 });
+    $('preview-card').hidden = true;
+    $('result-card').hidden = true;
+    $('zip-box').hidden = true;
+    $('fail-box').hidden = true;
+    $('thumbs').textContent = '';
+    $('plan-list').textContent = '';
+  }
+
+  /* ----- scan + preview ----- */
+
+  async function scan(folders, label) {
+    reset();
+    state.folders = folders;
+    $('picked').textContent = label;
+    const total = folders.reduce((s, f) => s + f.tracks.length, 0);
+    if (!total) { setScan(1, 1, '음악 파일을 찾지 못했습니다.'); return; }
+    for (const k of Object.values(SKIP)) state.skip[k] = 0;
+    let done = 0;
+    for (const f of folders) {
+      setScan(done, total, `곡 그림 읽는 중 ${done} / ${total}: ${folderLabel(f.parts)}`);
+      const r = await planFolder(f);
+      state.jobs.push(...r.jobs);
+      for (const k in r.skip) state.skip[k] += r.skip[k];
+      state.missing += r.missing;
+      state.notes += r.notes.reduce((s, n) => s + n, 0);
+      done += f.tracks.length;
+    }
+    setScan(total, total, `곡 ${total}개, 폴더 ${folders.length}개를 읽었습니다.`);
+    await showPreview(total);
+  }
+
+  async function showPreview(total) {
+    const covers = state.jobs.filter((j) => j.kind === JOB_KIND.FOLDER).length;
+    const perTrack = state.jobs.length - covers;
+    const skipped = Object.values(state.skip).reduce((s, n) => s + n, 0);
+    const box = $('plan-stats');
+    box.textContent = '';
+    stat(box, covers, '만들 cover.bmp');
+    stat(box, perTrack, '만들 곡별 BMP');
+    stat(box, skipped, '건너뛸 곡 (이미 있음)');
+    stat(box, state.missing, '그림 없는 곡');
+    $('preview-card').hidden = false;
+    $('plan-empty').hidden = state.jobs.length > 0;
+    $('plan-list-box').hidden = state.jobs.length === 0;
+    $('make').disabled = state.jobs.length === 0;
+    const hints = [];
+    if (state.skip[SKIP.DUP_NAME]) hints.push(`이름이 겹쳐 건너뛴 곡 ${state.skip[SKIP.DUP_NAME]}개`);
+    if (state.notes) hints.push(`그림 없는 곡 ${state.notes}개도 같은 폴더의 cover.bmp를 씁니다`);
+    $('make-hint').textContent = hints.join(' · ');
+
+    const tbody = $('plan-list');
+    for (const j of state.jobs) {
+      const tr = document.createElement('tr');
+      cell(tr, folderLabel(j.parts), 'name');
+      cell(tr, j.name, 'name');
+      cell(tr, j.label, 'name');
+      cell(tr, String(j.tracks));
+      tbody.append(tr);
+    }
+    for (const j of state.jobs.slice(0, THUMB_COUNT)) {
+      const t = document.createElement('div');
+      t.className = 'thumb';
+      const c = document.createElement('canvas');
+      c.width = c.height = COVER_SIZE;
+      const cap = document.createElement('div');
+      cap.textContent = j.name;
+      cap.title = folderLabel(j.parts) + ' / ' + j.name;
+      t.append(c, cap);
+      $('thumbs').append(t);
+      try {
+        const bmp = await makeBmp(j);
+        drawBmp(c, bmp);
+      } catch (e) {
+        cap.textContent = '해독 못 함: ' + j.name;
+      }
+    }
+  }
+
+  function drawBmp(canvas, bmp) {   // show the BMP we will write, pixel for pixel
+    const g = canvas.getContext('2d'), img = g.createImageData(COVER_SIZE, COVER_SIZE);
+    const row = (COVER_SIZE * 3 + 3) & ~3;
+    for (let y = 0; y < COVER_SIZE; y++) {
+      for (let x = 0; x < COVER_SIZE; x++) {
+        const o = 54 + (COVER_SIZE - 1 - y) * row + x * 3, i = (y * COVER_SIZE + x) * 4;
+        img.data[i] = bmp[o + 2]; img.data[i + 1] = bmp[o + 1]; img.data[i + 2] = bmp[o]; img.data[i + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }
+
+  /* ----- make ----- */
+
+  async function exists(dir, name) {
+    try { await dir.getFileHandle(name); return true; } catch (e) { return false; }
+  }
+
+  async function make() {
+    if (state.busy || !state.jobs.length) return;
+    state.busy = true;
+    $('make').disabled = true; $('pick').disabled = true;
+    $('result-card').hidden = false;
+    const handles = new Map(state.folders.map((f) => [f.key, f.handle]));
+    const zipFiles = [], fails = [];
+    let covers = 0, perTrack = 0, already = 0;
+    const total = state.jobs.length;
+    $('make-bar').max = total;
+    for (let i = 0; i < total; i++) {
+      const j = state.jobs[i];
+      $('make-bar').value = i;
+      $('make-text').textContent = `만드는 중 ${i} / ${total}: ${folderLabel(j.parts)} / ${j.name}`;
+      try {
+        const bmp = await makeBmp(j);
+        if (state.mode === MODE.WRITE) {
+          const dir = handles.get(j.folderKey);
+          if (await exists(dir, j.name)) { already++; j.bmp = null; continue; }
+          const fh = await dir.getFileHandle(j.name, { create: true });
+          const w = await fh.createWritable();
+          await w.write(bmp);
+          await w.close();
+        } else {
+          zipFiles.push({ path: j.parts.concat(j.name).join('/'), data: bmp });
+        }
+        if (j.kind === JOB_KIND.FOLDER) covers++; else perTrack++;
+      } catch (e) {
+        fails.push(`${folderLabel(j.parts)} / ${j.name}: ${e && e.message ? e.message : e}`);
+      }
+      if (state.mode === MODE.WRITE) j.bmp = null;   // keep memory low on big cards
+    }
+    $('make-bar').value = total;
+    const skipped = Object.values(state.skip).reduce((s, n) => s + n, 0);
+    const box = $('result-stats');
+    box.textContent = '';
+    stat(box, covers, 'cover.bmp');
+    stat(box, perTrack, '곡별 BMP');
+    stat(box, skipped + already, '건너뜀 (이미 있음)');
+    stat(box, state.missing, '그림 없음');
+    if (fails.length) stat(box, fails.length, '실패');
+    if (state.mode === MODE.WRITE) {
+      $('make-text').innerHTML = '';
+      const s = document.createElement('span');
+      s.className = 'done';
+      s.textContent = `끝났습니다. BMP ${covers + perTrack}개를 폴더에 썼습니다. 카드를 안전하게 꺼낸 뒤 플레이어에서 확인하세요.`;
+      $('make-text').append(s);
+    } else {
+      $('make-text').textContent = `BMP ${zipFiles.length}개를 ZIP에 담았습니다.`;
+      if (zipFiles.length) {
+        const blob = new Blob(makeZip(zipFiles), { type: 'application/zip' });
+        const a = $('zip-link');
+        if (a.href.startsWith('blob:')) URL.revokeObjectURL(a.href);
+        a.href = URL.createObjectURL(blob);
+        a.download = 'zemybox-covers.zip';
+        a.textContent = `ZIP 내려받기 (${(blob.size / 1024).toFixed(0)} KB)`;
+        $('zip-box').hidden = false;
+        a.click();
+      }
+    }
+    if (fails.length) {
+      $('fail-box').hidden = false;
+      const ul = $('fail-list');
+      ul.textContent = '';
+      for (const f of fails) { const li = document.createElement('li'); li.textContent = f; ul.append(li); }
+    }
+    state.busy = false;
+    $('pick').disabled = false;
+  }
+
+  /* ----- wiring ----- */
+
+  async function guard(fn) {
+    if (state.busy) return;
+    state.busy = true;
+    $('pick').disabled = true;
+    try { await fn(); } catch (e) {
+      if (!(e && e.name === 'AbortError')) setScan(1, 1, '문제가 생겼습니다: ' + (e && e.message ? e.message : e));
+    } finally { state.busy = false; $('pick').disabled = false; }
+  }
+
+  $('pick').addEventListener('click', () => {
+    if (!CAN_WRITE) { $('dir-input').value = ''; $('dir-input').click(); return; }
+    guard(async () => {
+      const dir = await window.showDirectoryPicker({ mode: 'readwrite' });
+      state.mode = MODE.WRITE;
+      reset();
+      const folders = [];
+      await walkHandle(dir, [], folders);
+      await scan(folders, dir.name);
+    });
+  });
+
+  $('dir-input').addEventListener('change', (ev) => guard(async () => {
+    const files = [...ev.target.files];
+    if (!files.length) return;
+    state.mode = MODE.ZIP;
+    const root = (files[0].webkitRelativePath || '').split('/')[0];
+    await scan(foldersFromFiles(files), root);
+  }));
+
+  $('make').addEventListener('click', make);
+
+  window.zemyboxCovers = { scan, foldersFromFiles, walkHandle, make, state };   // for testing in DevTools
+})();
+</script>
+</body>
+</html>

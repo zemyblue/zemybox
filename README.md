@@ -43,6 +43,39 @@ ffmpeg -i IN.mp4 -vf "scale=160:128:force_original_aspect_ratio=decrease,pad=160
 
 That is about 4 MB a minute. Put videos in the card's `/Videos` folder.
 
+## Album art
+
+Covers must be **BMP pictures of at most 114×114**: there is no memory for a
+JPEG/PNG decoder, so the JPEG or PNG covers inside most MP3 files are skipped,
+and larger BMPs are not shrunk. Either
+
+- put a BMP beside the music, named `cover.bmp`, `<album>.bmp` or
+  `<track file name>.bmp` (the folder above also counts), or
+- embed it in the MP3's ID3 tag as a BMP picture (APIC, `image/bmp`).
+
+The easiest way: open **https://zemyblue.github.io/zemybox/** on a computer,
+pick the card's music folder, and the page writes the BMPs beside the music
+(`cover.bmp` when a folder's tracks share one picture, else `<track>.bmp`).
+It runs in the browser: the files never leave the computer, and the music
+files are not changed. Chrome and Edge write to the card directly; other
+browsers give a ZIP to unpack onto the card. The page is
+`tools/yp3/cover-web/index.html`, which also works saved and opened offline.
+
+With Python, `tools/yp3/cover_bmp.py` does it for whole folders (needs Python 3,
+`pip install mutagen` and ffmpeg): it adds a BMP picture to each MP3's tag
+from the cover already there (the original stays, for phones and PCs) and
+writes `cover.bmp` for other music folders. Try `--dry-run` first.
+
+```
+python3 tools/yp3/cover_bmp.py /Volumes/CARD/Music
+```
+
+Or make one picture by hand with ffmpeg (square crop, 24-bit BMP):
+
+```
+ffmpeg -i cover.jpg -vf "crop='min(iw,ih)':'min(iw,ih)',scale=114:114" -pix_fmt bgr24 cover.bmp
+```
+
 ## Build and install
 
 - Package: `tools/yp3/release.sh`
