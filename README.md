@@ -53,13 +53,21 @@ and larger BMPs are not shrunk. Either
   `<track file name>.bmp` (the folder above also counts), or
 - embed it in the MP3's ID3 tag as a BMP picture (APIC, `image/bmp`).
 
-The easiest way: open **https://zemyblue.github.io/zemybox/** on a computer,
-pick the card's music folder, and the page writes the BMPs beside the music
-(`cover.bmp` when a folder's tracks share one picture, else `<track>.bmp`).
-It runs in the browser: the files never leave the computer, and the music
-files are not changed. Chrome and Edge write to the card directly; other
-browsers give a ZIP to unpack onto the card. The page is
-`tools/yp3/cover-web/index.html`, which also works saved and opened offline.
+The easiest way: open **https://zemyblue.github.io/zemybox/** on a computer
+(nothing to install). It runs in the browser; the files never leave the
+computer and the originals are not changed. Two ways:
+
+- **MP3s with the cover inside** (Chrome or Edge): pick your music folder and
+  an empty result folder. The page writes the MP3s again with a BMP picture
+  added to the tag (the original cover stays first, the sound is copied
+  byte for byte), copies the other files, and makes `cover.bmp` for music
+  that is not MP3. Copy the result folder to the card.
+- **BMP files on the card**: pick the card's music folder and the page writes
+  `cover.bmp` beside the music (`<track>.bmp` when a folder's covers differ).
+  Chrome and Edge write to the card; other browsers give a ZIP to unpack.
+
+The page is `tools/yp3/cover-web/index.html`; it also works saved and opened
+offline.
 
 With Python, `tools/yp3/cover_bmp.py` does it for whole folders (needs Python 3,
 `pip install mutagen` and ffmpeg): it adds a BMP picture to each MP3's tag
