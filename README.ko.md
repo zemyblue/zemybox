@@ -57,6 +57,10 @@ ffmpeg -i IN.mp4 -vf "scale=160:128:force_original_aspect_ratio=decrease,pad=160
 크롬·엣지는 카드에 바로 쓰고, 다른 브라우저는 ZIP으로 받아 카드에 풉니다.
 페이지는 `tools/yp3/cover-web/index.html`이고, 내려받아 열어도 됩니다.
 
+컴퓨터 없이: 기기에서 도구 › 응용 프로그램 › `cover_bmp`를 실행하면 카드의
+JPEG 커버로 같은 BMP를 만듭니다(PNG 커버는 웹 페이지를 쓰세요). 곡이 수백 곡이면
+처음 한 번은 몇 분 걸리고, 다음부터는 새로 넣은 곡만 바꿉니다.
+
 Python이 있으면 `tools/yp3/cover_bmp.py`로 폴더째 바꿀 수도 있습니다(Python 3,
 `pip install mutagen`, ffmpeg 필요). MP3마다 이미 들어 있는 커버로 BMP 그림을
 태그에 더하고(원래 커버는 휴대폰·PC용으로 그대로 둠), 그 밖의 음악 폴더에는

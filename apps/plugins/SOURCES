@@ -11,6 +11,9 @@ countdown_timer.c
 credits.c
 cube.c
 cue_playlist.c
+#ifdef HAVE_STATIC_ALBUMART /* yp3: BMP covers from the JPEG ones */
+cover_bmp.c
+#endif
 dart_scorer.c
 dict.c
 file_picker.c

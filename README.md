@@ -61,6 +61,11 @@ files are not changed. Chrome and Edge write to the card directly; other
 browsers give a ZIP to unpack onto the card. The page is
 `tools/yp3/cover-web/index.html`, which also works saved and opened offline.
 
+Without a computer: on the player, run Tools › Applications › `cover_bmp`.
+It makes the same BMPs from the JPEG covers on the card (PNG covers need the
+web page). A few hundred tracks take a few minutes the first time; later runs
+only do new music.
+
 With Python, `tools/yp3/cover_bmp.py` does it for whole folders (needs Python 3,
 `pip install mutagen` and ffmpeg): it adds a BMP picture to each MP3's tag
 from the cover already there (the original stays, for phones and PCs) and
