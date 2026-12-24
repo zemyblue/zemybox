@@ -65,6 +65,17 @@
   .list { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .done { color: var(--ok); font-weight: 600; }
   a.dl { display: inline-block; margin-top: 8px; font-weight: 600; color: var(--accent); }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 560px) { .modes { grid-template-columns: 1fr; } }
+  button.mode {
+    text-align: left; font-weight: 400; background: var(--card); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px;
+  }
+  button.mode b { display: block; font-size: 15px; margin-bottom: 4px; }
+  button.mode span { display: block; font-size: 13px; color: var(--muted); }
+  button.mode[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .row + .row { margin-top: 8px; }
+  .pick-label { min-width: 150px; }
   [hidden] { display: none !important; }
   footer { color: var(--muted); font-size: 13px; margin-top: 28px; }
   footer a { color: inherit; }
@@ -79,14 +90,84 @@
   <section class="card">
     <ul class="facts">
       <li>파일은 컴퓨터 밖으로 나가지 않습니다. 모든 처리가 이 브라우저 안에서 일어납니다.</li>
-      <li>음악 파일 자체는 바꾸지 않습니다. 곡 옆에 <code>cover.bmp</code>나 <code>곡 이름.bmp</code>를 새로 만들 뿐이고, 있는 파일은 덮어쓰지 않습니다.</li>
+      <li>원래 음악 파일은 바꾸지 않고, 있는 파일을 덮어쓰지도 않습니다.</li>
       <li>기본 테마(CoverFull128)의 커버 칸에 보입니다.</li>
-      <li>폴더 안 곡들의 그림이 모두 같으면 <code>cover.bmp</code> 하나, 서로 다르면 곡마다 하나씩 만듭니다.</li>
     </ul>
   </section>
 
+  <section class="card">
+    <h2>어떻게 넣을까요?</h2>
+    <div class="modes">
+      <button type="button" class="mode" id="mode-mp3" aria-pressed="false">
+        <b>MP3에 커버 넣기 (추천)</b>
+        <span>BMP 커버가 태그 안에 든 새 MP3를 결과 폴더에 만듭니다. 곡을 옮겨도 커버가 따라갑니다.</span>
+      </button>
+      <button type="button" class="mode" id="mode-bmp" aria-pressed="false">
+        <b>카드에 BMP 파일 만들기</b>
+        <span>곡 옆에 <code>cover.bmp</code>나 <code>곡 이름.bmp</code>를 만듭니다. 음악 파일은 그대로 둡니다.</span>
+      </button>
+    </div>
+    <p id="mp3-unsupported" class="note" hidden>“MP3에 커버 넣기”는 크롬이나 엣지에서 열어 주세요. 이 브라우저는 폴더에 파일을 쓸 수 없습니다.
+      “카드에 BMP 파일 만들기”는 여기서도 됩니다(ZIP으로 받기).</p>
+  </section>
+
+  <div id="mp3-panel" hidden>
+  <section class="card">
+    <h2>1. 원본 폴더와 결과 폴더 고르기</h2>
+    <p>원본 폴더는 읽기만 하고 <b>바꾸지 않습니다</b>. 결과 폴더에 같은 하위 폴더 구조로 커버가 든 MP3를 쓰고, 나머지 파일(FLAC, M4A, 가사 등)은 그대로 복사합니다.
+      MP3가 아닌 곡에는 그 폴더에 <code>cover.bmp</code>를 만들어 둡니다. 다 되면 <b>결과 폴더를 카드에 복사</b>하세요.</p>
+    <p class="muted small">결과 폴더는 비어 있는 새 폴더를 고르세요. 원본 폴더나 그 안의 폴더는 고를 수 없습니다. 결과 폴더에 같은 이름의 파일이 있으면 건너뜁니다.</p>
+    <div class="row">
+      <button id="mp3-src" class="pick-label">원본 폴더 고르기</button>
+      <span id="mp3-src-name" class="muted small"></span>
+    </div>
+    <div class="row">
+      <button id="mp3-out" class="pick-label secondary">결과 폴더 고르기</button>
+      <span id="mp3-out-name" class="muted small"></span>
+    </div>
+    <div id="mp3-scan-box" hidden>
+      <progress id="mp3-scan-bar" max="1" value="0"></progress>
+      <div id="mp3-scan-text" class="muted small"></div>
+    </div>
+  </section>
+
+  <section class="card" id="mp3-preview-card" hidden>
+    <h2>2. 미리 보기</h2>
+    <div class="stats" id="mp3-plan-stats"></div>
+    <div class="thumbs" id="mp3-thumbs"></div>
+    <div class="list" id="mp3-list-box">
+      <table>
+        <thead><tr><th>폴더</th><th>파일</th><th>할 일</th><th>그림 출처</th></tr></thead>
+        <tbody id="mp3-list"></tbody>
+      </table>
+    </div>
+    <div id="mp3-cant-box" hidden>
+      <p class="small" style="margin-top:10px">변환 못 함 (원래 파일을 그대로 복사합니다):</p>
+      <ul id="mp3-cant-list" class="small muted"></ul>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="mp3-make" disabled>만들기</button>
+      <span id="mp3-make-hint" class="muted small"></span>
+    </div>
+  </section>
+
+  <section class="card" id="mp3-result-card" hidden>
+    <h2>3. 결과</h2>
+    <progress id="mp3-make-bar" max="1" value="0"></progress>
+    <div id="mp3-make-text" class="muted small"></div>
+    <div class="stats" id="mp3-result-stats"></div>
+    <div id="mp3-fail-box" hidden>
+      <p class="small" style="margin-top:10px">문제가 생긴 것:</p>
+      <ul id="mp3-fail-list" class="small muted"></ul>
+    </div>
+  </section>
+  </div>
+
+  <div id="bmp-panel" hidden>
+
   <section class="card" id="pick-card">
     <h2>1. 음악 폴더 고르기</h2>
+    <p class="muted small">폴더 안 곡들의 그림이 모두 같으면 <code>cover.bmp</code> 하나, 서로 다르면 곡마다 하나씩 만듭니다.</p>
     <p id="mode-write" hidden>카드의 음악 폴더(또는 카드 전체)를 고르세요. 만든 BMP를 그 자리에 바로 씁니다. 브라우저가 쓰기 권한을 물으면 허용해 주세요.</p>
     <p id="mode-zip" hidden>음악 폴더를 고르세요(카드의 폴더도 됩니다). 이 브라우저는 폴더에 직접 쓸 수 없어서, 만든 BMP를 폴더 구조 그대로 담은 ZIP으로 내려받게 합니다.
       크롬이나 엣지에서는 카드에 바로 씁니다.</p>
@@ -136,6 +217,7 @@
       <ul id="fail-list" class="small muted"></ul>
     </div>
   </section>
+  </div>
 
   <footer>
     플레이어는 곡마다 태그 속 BMP → <code>곡 이름.bmp</code> → <code>cover.bmp</code> → 위 폴더의 <code>cover.bmp</code> 순서로 커버를 찾습니다.
@@ -525,11 +607,138 @@ function makeZip(files, date = new Date()) {
   return [...parts, ...central, end];   // pieces for new Blob(...)
 }
 
+/* ----- MP3 mode: a new MP3 whose ID3 tag also holds the BMP cover ----- */
+
+const MP3_EXT = 'mp3';
+const BMP_APIC = Object.freeze({ MIME: 'image/bmp', PICTURE_TYPE: 3, DESC: 'yp3' });
+const NEW_TAG_VERSION = 3;
+const MP3_PROBLEM = Object.freeze({
+  V22: 'v22', VERSION: 'version', TAG_UNSYNC: 'tagUnsync', FRAME_FLAGS: 'frameFlags', BROKEN: 'broken',
+});
+const MP3_PROBLEM_LABEL = Object.freeze({
+  [MP3_PROBLEM.V22]: 'ID3v2.2 태그',
+  [MP3_PROBLEM.VERSION]: '알 수 없는 ID3 버전',
+  [MP3_PROBLEM.TAG_UNSYNC]: '태그 전체 unsynchronisation',
+  [MP3_PROBLEM.FRAME_FLAGS]: '압축·암호화·unsync 프레임',
+  [MP3_PROBLEM.BROKEN]: '태그가 깨짐',
+});
+const OP = Object.freeze({ CONVERT: 'convert', COPY: 'copy', BMP: 'bmp' });
+
+const ssBytes = (n) => [(n >>> 21) & 0x7F, (n >>> 14) & 0x7F, (n >>> 7) & 0x7F, n & 0x7F];
+const beBytes = (n) => [(n >>> 24) & 0xFF, (n >>> 16) & 0xFF, (n >>> 8) & 0xFF, n & 0xFF];
+
+/*
+ * The ID3v2 tag at the start of an MP3, ready to copy frame by frame.
+ * {ver, rev, flags, tagEnd, frames: [raw frame bytes], hasBmp, pic, problem}
+ * ver 0: no tag. problem: an MP3_PROBLEM (then the file is copied unchanged).
+ */
+async function mp3TagInfo(blob) {
+  const info = { ver: 0, rev: 0, flags: 0, tagEnd: 0, frames: [], hasBmp: false, pic: null, problem: null };
+  const h = await readBytes(blob, 0, 10);
+  if (h.length < 10 || ascii(h, 0, 3) !== 'ID3') return info;
+  info.ver = h[3]; info.rev = h[4]; info.flags = h[5];
+  const size = syncsafe(h, 6);
+  info.tagEnd = 10 + size + ((info.ver === 4 && (info.flags & 0x10)) ? 10 : 0);
+  if (info.ver === 2) info.problem = MP3_PROBLEM.V22;
+  else if (info.ver !== 3 && info.ver !== 4) info.problem = MP3_PROBLEM.VERSION;
+  else if (info.flags & 0x80) info.problem = MP3_PROBLEM.TAG_UNSYNC;
+  else if (info.tagEnd > blob.size || (h[6] | h[7] | h[8] | h[9]) & 0x80) info.problem = MP3_PROBLEM.BROKEN;
+  if (info.problem) return info;
+
+  const d = await readBytes(blob, 10, 10 + size);
+  let p = 0;
+  if (info.flags & 0x40) p = info.ver === 3 ? 4 + be32(d, 0) : syncsafe(d, 0);   // extended header: dropped
+  while (p + 10 <= d.length && d[p] !== 0) {
+    const id = ascii(d, p, p + 4);
+    if (!/^[A-Z0-9]{4}$/.test(id)) { info.problem = MP3_PROBLEM.BROKEN; return info; }
+    const syncsafeSize = !((d[p + 4] | d[p + 5] | d[p + 6] | d[p + 7]) & 0x80);
+    const fsize = (info.ver === 4 && syncsafeSize) ? syncsafe(d, p + 4) : be32(d, p + 4);
+    const fflags = (d[p + 8] << 8) | d[p + 9];
+    const end = p + 10 + fsize;
+    if (end > d.length) { info.problem = MP3_PROBLEM.BROKEN; return info; }
+    if (info.ver === 3 ? (fflags & 0x00C0) : (fflags & 0x000E)) {   // 2.3: compressed, encrypted; 2.4: + unsync
+      info.problem = MP3_PROBLEM.FRAME_FLAGS; return info;
+    }
+    info.frames.push(d.subarray(p, end));
+    p = end;
+  }
+  const pics = await id3Pictures(blob);
+  info.hasBmp = pics.some((x) => x.kind === PIC_KIND.BMP);
+  info.pic = usablePicture(pics);
+  return info;
+}
+
+/* The MP3 again, with a BMP APIC frame after the frames it had (Blob; the sound is sliced, not read) */
+function mp3WithBmp(blob, info, bmp) {
+  const ver = info.ver || NEW_TAG_VERSION;
+  const enc = new TextEncoder();
+  const body = new Uint8Array([
+    0, ...enc.encode(BMP_APIC.MIME), 0, BMP_APIC.PICTURE_TYPE, ...enc.encode(BMP_APIC.DESC), 0,
+  ]);
+  const frameSize = body.length + bmp.length;
+  const frameHead = new Uint8Array([
+    ...enc.encode('APIC'), ...(ver === 4 ? ssBytes(frameSize) : beBytes(frameSize)), 0, 0,
+  ]);
+  const tagSize = info.frames.reduce((s, f) => s + f.length, 0) + frameHead.length + frameSize;
+  const flags = info.ver ? info.flags & ~(0x80 | 0x40 | 0x10) : 0;   // no unsync, extended header, footer
+  const head = new Uint8Array([...enc.encode('ID3'), ver, info.ver ? info.rev : 0, flags, ...ssBytes(tagSize)]);
+  return new Blob([head, ...info.frames, frameHead, body, bmp, blob.slice(info.tagEnd)], { type: 'audio/mpeg' });
+}
+
+/*
+ * What MP3 mode does with one folder of the source:
+ * MP3s get a BMP in their tag (OP.CONVERT), other music gets cover.bmp / <track>.bmp (OP.BMP),
+ * every other file is copied (OP.COPY). folder also has files: [{name, getBlob}] (all of them).
+ */
+async function planMp3Folder(folder) {
+  const res = {
+    ops: [], cant: [],
+    count: { convert: 0, already: 0, missing: 0, cant: 0, copy: 0, bmp: 0 },
+  };
+  const converted = new Set();
+  let image, imageKey, imageLooked = false;
+  for (const t of folder.tracks.filter((x) => extOf(x.name) === MP3_EXT)) {
+    const info = await mp3TagInfo(await t.getBlob()).catch(() => ({ problem: MP3_PROBLEM.BROKEN }));
+    if (info.problem) { res.count.cant++; res.cant.push({ parts: folder.parts, name: t.name, problem: info.problem }); continue; }
+    if (info.hasBmp) { res.count.already++; continue; }
+    let source = null, key = null;
+    if (info.pic) {
+      source = { kind: SOURCE_KIND.TRACK, entry: t }; key = pictureKey(info.pic.data);
+    } else {
+      if (!imageLooked) {
+        imageLooked = true;
+        image = findFolderImage(folder);
+        if (image) imageKey = pictureKey(await readBytes(await image.getBlob(), 0));
+      }
+      if (image) { source = { kind: SOURCE_KIND.IMAGE, entry: image }; key = imageKey; }
+    }
+    if (!source) { res.count.missing++; continue; }
+    res.ops.push({ type: OP.CONVERT, parts: folder.parts, name: t.name, entry: t, source, key, label: source.entry.name });
+    converted.add(t.name);
+    res.count.convert++;
+  }
+  const others = folder.tracks.filter((x) => extOf(x.name) !== MP3_EXT);
+  if (others.length) {
+    const r = await planFolder({ ...folder, tracks: others });
+    for (const j of r.jobs) res.ops.push({ ...j, type: OP.BMP });
+    res.count.bmp += r.jobs.length;
+    res.count.missing += r.missing;
+    res.count.already += Object.values(r.skip).reduce((s, n) => s + n, 0);
+  }
+  for (const f of folder.files) {
+    if (converted.has(f.name)) continue;
+    res.ops.push({ type: OP.COPY, parts: folder.parts, name: f.name, entry: f });
+    res.count.copy++;
+  }
+  return res;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     COVER_SIZE, PIC_KIND, JOB_KIND, SOURCE_KIND, SKIP, picKind, unsync,
     id3Pictures, flacPictures, mp4Pictures, extractPictures, usablePicture,
     crc32, pictureKey, planFolder, jobPicture, encodeBmp, makeZip, isMusic, isHidden,
+    MP3_PROBLEM, OP, mp3TagInfo, mp3WithBmp, planMp3Folder,
   };
 }
 
@@ -589,16 +798,18 @@ if (typeof document !== 'undefined') (() => {
   /* ----- collecting folders ----- */
 
   function newFolder(parts) {
-    return { key: parts.join('/'), parts, names: [], tracks: [], images: [], handle: null };
+    return { key: parts.join('/'), parts, names: [], tracks: [], images: [], files: [], handle: null };
   }
 
   function addFile(folder, name, getBlob) {
     folder.names.push(name);
+    folder.files.push({ name, getBlob });
     if (isMusic(name)) folder.tracks.push({ name, getBlob });
     else if (/\.(jpe?g|png)$/i.test(name)) folder.images.push({ name, getBlob });
   }
 
-  async function walkHandle(dir, parts, out) {
+  /* keepAll: also folders without music (MP3 mode copies every file) */
+  async function walkHandle(dir, parts, out, keepAll = false, report = (t) => setScan(0, 0, t)) {
     const folder = newFolder(parts);
     folder.handle = dir;
     const subdirs = [];
@@ -607,10 +818,10 @@ if (typeof document !== 'undefined') (() => {
       if (h.kind === 'directory') subdirs.push([name, h]);
       else addFile(folder, name, () => h.getFile());
     }
-    if (folder.tracks.length) out.push(folder);
-    setScan(0, 0, '훑는 중: ' + (parts.join(' / ') || dir.name));
+    if (folder.tracks.length || (keepAll && folder.files.length)) out.push(folder);
+    report('훑는 중: ' + (parts.join(' / ') || dir.name));
     subdirs.sort((a, b) => a[0].localeCompare(b[0]));
-    for (const [name, h] of subdirs) await walkHandle(h, parts.concat(name), out);
+    for (const [name, h] of subdirs) await walkHandle(h, parts.concat(name), out, keepAll, report);
   }
 
   function foldersFromFiles(fileList) {
@@ -856,7 +1067,244 @@ if (typeof document !== 'undefined') (() => {
 
   $('make').addEventListener('click', make);
 
-  window.zemyboxCovers = { scan, foldersFromFiles, walkHandle, make, state };   // for testing in DevTools
+  /* ----- MP3 mode: source folder (read) -> result folder (write) ----- */
+
+  const PANEL = Object.freeze({ MP3: 'mp3', BMP: 'bmp' });
+  const LIST_LIMIT = 300;
+  const OP_LABEL = Object.freeze({ [OP.CONVERT]: 'MP3에 커버 넣기', [OP.BMP]: 'BMP 파일 만들기', [OP.COPY]: '그대로 복사' });
+  const m3 = { src: null, out: null, plan: null };
+
+  function setPanel(which) {
+    if (state.busy) return;
+    $('mp3-panel').hidden = which !== PANEL.MP3;
+    $('bmp-panel').hidden = which !== PANEL.BMP;
+    $('mode-mp3').setAttribute('aria-pressed', String(which === PANEL.MP3));
+    $('mode-bmp').setAttribute('aria-pressed', String(which === PANEL.BMP));
+  }
+
+  function mp3Bar(done, total, text) {
+    $('mp3-scan-box').hidden = false;
+    $('mp3-scan-bar').max = total || 1;
+    $('mp3-scan-bar').value = done;
+    if (!total) $('mp3-scan-bar').removeAttribute('value');
+    $('mp3-scan-text').textContent = text;
+  }
+
+  async function overlaps(a, b) {   // same folder, or one inside the other
+    return (await a.isSameEntry(b)) || (await a.resolve(b)) !== null || (await b.resolve(a)) !== null;
+  }
+  const OVERLAP_TEXT = '결과 폴더는 원본 폴더와 겹치지 않는 다른 폴더여야 합니다(같은 폴더, 그 안이나 바깥 폴더는 안 됩니다).';
+
+  function mp3UpdateMake() {
+    const ready = !!(m3.plan && m3.out && m3.plan.ops.length);
+    $('mp3-make').disabled = !ready;
+    $('mp3-make-hint').textContent = m3.plan && !m3.out ? '결과 폴더를 고르면 만들 수 있습니다.' : '';
+  }
+
+  async function mp3Scan() {
+    m3.plan = null;
+    $('mp3-preview-card').hidden = true;
+    $('mp3-result-card').hidden = true;
+    const folders = [];
+    await walkHandle(m3.src, [], folders, true, (t) => mp3Bar(0, 0, t));
+    const plan = { ops: [], cant: [], count: { convert: 0, already: 0, missing: 0, cant: 0, copy: 0, bmp: 0 } };
+    const total = folders.reduce((n, f) => n + f.tracks.length, 0);
+    let done = 0;
+    for (const f of folders) {
+      mp3Bar(done, total, `곡 태그 읽는 중 ${done} / ${total}: ${folderLabel(f.parts)}`);
+      const r = await planMp3Folder(f);
+      plan.ops.push(...r.ops);
+      plan.cant.push(...r.cant);
+      for (const k in r.count) plan.count[k] += r.count[k];
+      done += f.tracks.length;
+    }
+    mp3Bar(total, total, `곡 ${total}개, 폴더 ${folders.length}개를 읽었습니다.`);
+    m3.plan = plan;
+    await mp3Preview();
+  }
+
+  async function mp3Preview() {
+    const { ops, cant, count } = m3.plan;
+    const box = $('mp3-plan-stats');
+    box.textContent = '';
+    stat(box, count.convert, '커버 넣을 MP3');
+    stat(box, count.bmp, '만들 BMP 파일');
+    stat(box, count.already, '이미 있음');
+    stat(box, count.missing, '그림 없음');
+    stat(box, count.cant, '변환 못 함');
+    stat(box, count.copy, '그대로 복사할 파일');
+    $('mp3-preview-card').hidden = false;
+    const work = ops.filter((o) => o.type !== OP.COPY);
+    const tbody = $('mp3-list');
+    tbody.textContent = '';
+    for (const o of work.slice(0, LIST_LIMIT)) {
+      const tr = document.createElement('tr');
+      cell(tr, folderLabel(o.parts), 'name');
+      cell(tr, o.name, 'name');
+      cell(tr, OP_LABEL[o.type]);
+      cell(tr, o.label, 'name');
+      tbody.append(tr);
+    }
+    if (work.length > LIST_LIMIT) {
+      const tr = document.createElement('tr');
+      cell(tr, `외 ${work.length - LIST_LIMIT}개`);
+      tbody.append(tr);
+    }
+    $('mp3-list-box').hidden = work.length === 0;
+    $('mp3-cant-box').hidden = cant.length === 0;
+    const ul = $('mp3-cant-list');
+    ul.textContent = '';
+    for (const c of cant) {
+      const li = document.createElement('li');
+      li.textContent = `${folderLabel(c.parts)} / ${c.name}: ${MP3_PROBLEM_LABEL[c.problem]}`;
+      ul.append(li);
+    }
+    mp3UpdateMake();
+    const thumbs = $('mp3-thumbs');
+    thumbs.textContent = '';
+    const seen = new Set();
+    for (const o of work) {
+      if (thumbs.children.length >= THUMB_COUNT) break;
+      const k = o.parts.join('/') + '|' + (o.key || o.name);
+      if (seen.has(k)) continue;   // one picture per album
+      seen.add(k);
+      const t = document.createElement('div');
+      t.className = 'thumb';
+      const c = document.createElement('canvas');
+      c.width = c.height = COVER_SIZE;
+      const cap = document.createElement('div');
+      cap.textContent = o.name;
+      cap.title = folderLabel(o.parts) + ' / ' + o.name;
+      t.append(c, cap);
+      thumbs.append(t);
+      try { drawBmp(c, await makeBmp(o)); } catch (e) { cap.textContent = '해독 못 함: ' + o.name; }
+    }
+  }
+
+  async function writeBlob(dir, name, blob) {
+    const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    try { await w.write(blob); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
+  }
+
+  async function mp3Make() {
+    if (state.busy || !m3.plan || !m3.out) return;
+    if (await overlaps(m3.src, m3.out)) { $('mp3-make-hint').textContent = OVERLAP_TEXT; return; }
+    state.busy = true;
+    for (const id of ['mp3-make', 'mp3-src', 'mp3-out', 'mode-bmp']) $(id).disabled = true;
+    $('mp3-result-card').hidden = false;
+    const dirs = new Map();
+    const outDir = async (parts) => {
+      const key = parts.join('/');
+      if (!dirs.has(key)) {
+        let d = m3.out;
+        for (const p of parts) d = await d.getDirectoryHandle(p, { create: true });
+        dirs.set(key, d);
+      }
+      return dirs.get(key);
+    };
+    const bmpCache = new Map();   // one album's BMP, by picture
+    let cacheFolder = null;
+    const n = { convert: 0, bmp: 0, copy: 0, existed: 0 };
+    const fails = [];
+    const ops = m3.plan.ops, total = ops.length;
+    $('mp3-make-bar').max = total;
+    for (let i = 0; i < total; i++) {
+      const o = ops[i];
+      $('mp3-make-bar').value = i;
+      $('mp3-make-text').textContent = `만드는 중 ${i} / ${total}: ${folderLabel(o.parts)} / ${o.name}`;
+      try {
+        const dir = await outDir(o.parts);
+        if (await exists(dir, o.name)) { n.existed++; continue; }
+        if (o.type === OP.COPY) {
+          await writeBlob(dir, o.name, await o.entry.getBlob());
+          n.copy++;
+        } else if (o.type === OP.BMP) {
+          await writeBlob(dir, o.name, new Blob([await makeBmp(o)]));
+          n.bmp++;
+        } else {
+          const file = await o.entry.getBlob();
+          let blob;
+          try {
+            const folderKey = o.parts.join('/');
+            if (folderKey !== cacheFolder) { bmpCache.clear(); cacheFolder = folderKey; }
+            const bmp = bmpCache.get(o.key) || await makeBmp(o);
+            bmpCache.set(o.key, bmp);
+            const info = await mp3TagInfo(file);
+            if (info.problem) throw new Error(MP3_PROBLEM_LABEL[info.problem]);
+            blob = mp3WithBmp(file, info, bmp);
+          } catch (e) {
+            fails.push(`${folderLabel(o.parts)} / ${o.name}: ${e && e.message ? e.message : e} (원래 파일을 복사했습니다)`);
+          }
+          await writeBlob(dir, o.name, blob || file);
+          if (blob) n.convert++; else n.copy++;
+        }
+      } catch (e) {
+        fails.push(`${folderLabel(o.parts)} / ${o.name}: ${e && e.message ? e.message : e}`);
+      }
+      o.bmp = null;
+    }
+    $('mp3-make-bar').value = total;
+    const box = $('mp3-result-stats');
+    box.textContent = '';
+    stat(box, n.convert, 'MP3에 커버 넣음');
+    stat(box, n.bmp, 'BMP 파일');
+    stat(box, n.copy, '그대로 복사');
+    stat(box, n.existed, '결과 폴더에 이미 있어 건너뜀');
+    stat(box, m3.plan.count.missing, '그림 없음');
+    stat(box, m3.plan.count.cant, '변환 못 함');
+    $('mp3-make-text').textContent = '';
+    const s = document.createElement('span');
+    s.className = 'done';
+    s.textContent = `끝났습니다. 원본은 그대로입니다. 결과 폴더(${m3.out.name})를 카드에 복사하세요.`;
+    $('mp3-make-text').append(s);
+    $('mp3-fail-box').hidden = fails.length === 0;
+    const ul = $('mp3-fail-list');
+    ul.textContent = '';
+    for (const f of fails) { const li = document.createElement('li'); li.textContent = f; ul.append(li); }
+    state.busy = false;
+    for (const id of ['mp3-src', 'mp3-out', 'mode-bmp']) $(id).disabled = false;
+    mp3UpdateMake();
+  }
+
+  async function mp3Guard(fn) {
+    if (state.busy) return;
+    state.busy = true;
+    for (const id of ['mp3-src', 'mp3-out', 'mp3-make', 'mode-bmp']) $(id).disabled = true;
+    try { await fn(); } catch (e) {
+      if (!(e && e.name === 'AbortError')) mp3Bar(1, 1, '문제가 생겼습니다: ' + (e && e.message ? e.message : e));
+    } finally {
+      state.busy = false;
+      for (const id of ['mp3-src', 'mp3-out', 'mode-bmp']) $(id).disabled = false;
+      mp3UpdateMake();
+    }
+  }
+
+  $('mp3-src').addEventListener('click', () => mp3Guard(async () => {
+    const dir = await window.showDirectoryPicker({ id: 'zemybox-source', mode: 'read' });
+    if (m3.out && await overlaps(dir, m3.out)) { mp3Bar(1, 1, OVERLAP_TEXT); return; }
+    m3.src = dir;
+    $('mp3-src-name').textContent = dir.name;
+    await mp3Scan();
+  }));
+
+  $('mp3-out').addEventListener('click', () => mp3Guard(async () => {
+    const dir = await window.showDirectoryPicker({ id: 'zemybox-result', mode: 'readwrite' });
+    if (m3.src && await overlaps(m3.src, dir)) {
+      $('mp3-out-name').textContent = OVERLAP_TEXT;
+      m3.out = null;
+      return;
+    }
+    m3.out = dir;
+    $('mp3-out-name').textContent = dir.name;
+  }));
+
+  $('mp3-make').addEventListener('click', mp3Make);
+  $('mode-mp3').addEventListener('click', () => setPanel(PANEL.MP3));
+  $('mode-bmp').addEventListener('click', () => setPanel(PANEL.BMP));
+  if (!CAN_WRITE) { $('mode-mp3').disabled = true; $('mp3-unsupported').hidden = false; }
+  setPanel(CAN_WRITE ? PANEL.MP3 : PANEL.BMP);
+
+  window.zemyboxCovers = { scan, foldersFromFiles, walkHandle, make, state, m3, mp3Scan, mp3Make, setPanel };   // for testing in DevTools
 })();
 </script>
 </body>
